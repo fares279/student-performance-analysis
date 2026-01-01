@@ -1,0 +1,4798 @@
+---
+title: "Student Performance Analysis"
+subtitle: "A Reproducible Data Analysis Workflow"
+output:
+  html_document:
+    toc: false
+    toc_depth: 3
+    number_sections: true
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+  pdf_document:
+    toc: true
+    number_sections: true
+---
+
+<style>
+body {
+  text-align: justify;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+h1 {
+  color: #2c3e50;
+  font-weight: bold;
+}
+h2 {
+  color: #2c3e50;
+  font-weight: 600;
+}
+h3 {
+  color: #34495e;
+  font-weight: 500;
+}
+.list-group-item.active,
+  .list-group-item.active:focus, .list-group-item.active:hover {
+  background-color: #2c3e50;
+  border-color: #2c3e50;
+}
+</style>
+
+```{r setup, include=FALSE}
+# Global Options
+knitr::opts_chunk$set(
+  echo = TRUE,          # Show code by default
+  warning = FALSE,      # Hide warnings
+  message = FALSE,      # Hide messages
+  fig.align = "center", # Center figures
+  fig.width = 10,       # Default figure width
+  fig.height = 6,       # Default figure height
+  fig.path = "figures/", # Save figures in 'figures' folder
+  dev = c("png", "pdf") # Save figures as PNG and PDF
+)
+
+# Create figures directory if it doesn't exist
+if (!dir.exists("figures")) {
+  dir.create("figures")
+}
+```
+
+# Introduction
+
+## Project Overview
+
+This analysis examines a cross-sectional student dataset containing study behaviours, prior performance, school and family context. The objective is to identify predictors of `Exam_Score` using a reproducible data-quality pipeline (domain validation, KNN imputation, domain-aware Winsorization) and appropriate inferential tests to produce actionable recommendations.
+
+## Research Context
+
+Findings inform educational policy and school-level interventions (attendance initiatives, tutoring, digital access). The data are observational; results describe associations, not causal effects. Emphasis is placed on robust preprocessing and transparent reporting of limitations.
+
+## Objectives
+
+- Implement a reproducible data cleaning workflow: detect domain errors, impute sparse missingness, and treat outliers while preserving sample size and covariance structure.
+- Assess distributional assumptions and choose appropriate tests (Anderson-Darling, Spearman, Kruskal-Wallis/Mann-Whitney, Dunn post-hoc) with effect-size reporting.
+- Rank predictors by practical importance and produce concise, evidence-based recommendations for practice and further modeling.
+
+---
+
+# Library Configuration
+
+```{r libraries, results="hide"}
+# Define the list of required packages
+required_packages <- c(
+  "ggplot2",    # Advanced data visualization
+  "dplyr",      # Data manipulation
+  "Hmisc",      # Statistical analysis
+  "VIM",        # Visualization and Imputation of Missing Values
+  "visdat",     # Preliminary visual data exploration
+  "knitr",      # Dynamic report generation
+  "tseries",    # Time series analysis and Jarque-Bera test
+  "kableExtra", # Advanced table styling
+  "tidyr",      # Data tidying
+  "corrplot",   # Correlation matrix visualization
+  "gridExtra",  # Arrangement of multiple plots
+  "e1071",      # Skewness and kurtosis calculation
+  "moments",    # Skewness and kurtosis
+  "car",        # Levene's test for homogeneity
+  "FSA",        # Dunn test for post-hoc analysis
+  "effectsize", # Effect size calculations
+  "naniar",     # Little's MCAR test for missing data analysis
+  "nortest",    # Anderson-Darling normality test
+  "ggpubr",     # Publication-ready plots and statistical tests
+  "rstatix"     # Pipe-friendly statistical tests
+)
+
+# Set CRAN mirror for reproducibility
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+
+# Robust installation and loading loop
+for (pkg in required_packages) {
+  if (!require(pkg, character.only = TRUE, quietly = TRUE)) {
+    message(paste("Installing package:", pkg))
+    install.packages(pkg, dependencies = TRUE)
+    library(pkg, character.only = TRUE)
+  }
+}
+```
+
+---
+
+# Data Loading
+
+## Loading the Dataset
+
+```{r load-data, eval=FALSE}
+# Load the student performance dataset: StudentPerformanceFactors.csv
+data <- read.table(
+  "StudentPerformanceFactors.csv",
+  header = TRUE,
+  sep = ",",
+  dec = "."
+)
+```
+
+```{r load-data-actual, echo=FALSE}
+# For reproducibility, load the data directly
+data <- read.csv("StudentPerformanceFactors.csv")
+```
+
+## Data Structure Overview
+
+```{r data-overview, eval=FALSE}
+# Display first few rows
+head(data)
+```
+
+```{r data-overview-1, echo=FALSE}
+# Group 1: Columns 1-5
+head(data[, 1:5])
+```
+
+```{r data-overview-2, echo=FALSE}
+# Group 2: Columns 6-11
+head(data[, 6:11])
+```
+
+```{r data-overview-3, echo=FALSE}
+# Group 3: Columns 13-18
+head(data[, 12:16])
+```
+
+```{r data-overview-4, echo=FALSE}
+# Group 4: Columns 19-21
+head(data[, 17:ncol(data)])
+```
+
+### Dataset Dimensions
+
+- Number of Observations (Rows): $`r nrow(data)`$
+- Number of Variables (Columns): $`r ncol(data)`$
+
+## Variable Names
+
+```{r variable-names, eval=FALSE}
+# Display variable names
+names(data)
+```
+
+```{r variable-names-display, echo=FALSE}
+# Create a table with 10 rows and 4 columns
+# First 2 columns: Index and Name for variables 1-10
+# Last 2 columns: Index and Name for variables 11-20
+var_names <- names(data)
+
+variable_table <- data.frame(
+  Index_1 = 1:10,
+  Variable_Name_1 = var_names[1:10],
+  Index_2 = 11:20,
+  Variable_Name_2 = var_names[11:20],
+  stringsAsFactors = FALSE
+)
+
+colnames(variable_table) <- c("Index", "Variable Name", "Index", "Variable Name")
+
+# Display as paged table
+variable_table
+```
+
+## Data Structure
+
+```{r data-structure, eval=FALSE}
+# Display data structure
+str(data)
+```
+
+```{r data-structure-1, echo=FALSE}
+# Create a structured table showing variable details
+structure_table <- data.frame(
+  Variable = names(data),
+  Type = sapply(data, function(x) class(x)[1]),
+  Sample_Values = sapply(data, function(x) {
+    if (is.numeric(x)) {
+      paste(head(x, 3), collapse = ", ")
+    } else {
+      paste(head(unique(x), 3), collapse = ", ")
+    }
+  }),
+  Missing_Count = sapply(data, function(x) sum(is.na(x))),
+  stringsAsFactors = FALSE
+)
+
+rownames(structure_table) <- NULL
+
+# Display first 10 variables
+structure_table[1:10, ]
+```
+
+```{r data-structure-2, echo=FALSE}
+# Display last 10 variables
+structure_table[11:20, ]
+```
+
+---
+
+# Variable Classification
+
+## Target Variable
+
+```{r target-variable}
+# Target Variable: Exam Score
+target_var <- "Exam_Score"
+```
+
+```{r target-summary, eval=FALSE}
+summary(data[[target_var]])
+```
+
+```{r target-summary-display, echo=FALSE}
+# Create summary statistics table
+summary_stats <- summary(data[[target_var]])
+
+# Convert summary to table format
+summary_table <- data.frame(
+  Statistic = names(summary_stats),
+  Value = as.vector(summary_stats),
+  stringsAsFactors = FALSE
+)
+
+# Display as table
+summary_table
+```
+
+## Quantitative Variables
+
+```{r quant-variables, results="hide"}
+# Define quantitative predictor variables
+quant_vars <- c(
+  "Hours_Studied",
+  "Attendance",
+  "Sleep_Hours",
+  "Previous_Scores",
+  "Tutoring_Sessions",
+  "Physical_Activity"
+)
+```
+
+### Description of Quantitative Variables
+
+```{r quant-description, echo=FALSE}
+# Create a descriptive table
+quant_descriptions <- data.frame(
+  Variable = c(
+    "Hours_Studied",
+    "Attendance",
+    "Sleep_Hours",
+    "Previous_Scores",
+    "Tutoring_Sessions",
+    "Physical_Activity"
+  ),
+  Description = c(
+    "Weekly study hours",
+    "Class attendance percentage",
+    "Average nightly sleep (hours)",
+    "Prior academic performance score",
+    "Number of tutoring sessions attended",
+    "Hours of physical activity per week"
+  ),
+  Type = c(
+    "Discrete",
+    "Continuous",
+    "Continuous",
+    "Continuous",
+    "Discrete",
+    "Continuous"
+  ),
+  Expected_Range = c(
+    "0-50 hours",
+    "0-100%",
+    "4-2 hours",
+    "0-100",
+    "0-10 sessions",
+    "0-20 hours"
+  )
+)
+
+# Display as paged table
+quant_descriptions
+```
+
+### Summary Statistics for Quantitative Variables
+
+```{r quant-summary, eval=FALSE}
+summary(data[, quant_vars])
+```
+
+```{r quant-summary-display-1, echo=FALSE}
+# Create summary statistics table for predictor variables only (excluding target)
+quant_predictors <- data[, quant_vars]
+summary_stats <- summary(quant_predictors)
+
+# Convert to data frame with variables as rows
+summary_df <- data.frame(
+  Variable = rep(colnames(quant_predictors), each = 7),
+  Statistic = rep(c("Min.", "1st Qu.", "Median", "Mean", "3rd Qu.", "Max.", "NA's"), ncol(quant_predictors)),
+  Value = as.vector(summary_stats),
+  stringsAsFactors = FALSE
+)
+
+# Reshape to wide format
+summary_wide <- reshape(summary_df, 
+                        idvar = "Statistic", 
+                        timevar = "Variable", 
+                        direction = "wide")
+
+# Clean column names
+colnames(summary_wide) <- gsub("Value.", "", colnames(summary_wide))
+
+# Display first table (first 3 variables)
+summary_wide[, 1:4]
+```
+
+```{r quant-summary-display-2, echo=FALSE}
+# Display second table (remaining variables)
+summary_wide[, c(1, 5:ncol(summary_wide))]
+```
+
+Observations from Quantitative Data:
+
+1. Attendance (Class attendance percentage)
+  - Issue: Contains negative value ($-91$)
+   - Classification: Data entry error (percentage cannot be negative)
+   - Action Required: Convert to missing and impute
+
+2. Exam_Score (Target variable)
+  - Issue: Range from $-65$ to $101$
+  - Classification: Impossible values (scores must be $0$-$100$)
+   - Action Required: Convert out-of-range values to missing and impute
+   - Note: This affects the target variable - requires careful treatment
+
+3. Hours_Studied (Weekly study hours)
+   - Issue: Range 0 to 44 hours per week
+   - Classification: Extreme values (44 hours is plausible during exam periods)
+   - Action Required: Monitor for outliers; may require capping
+   - Note: Maximum value (44) is feasible but represents intensive study behavior
+   
+## Qualitative Variables
+
+```{r qual-variables}
+# Define qualitative variables (all non-quantitative, non-target variables)
+qual_vars <- c(
+  "Parental_Involvement",
+  "Access_to_Resources",
+  "Extracurricular_Activities",
+  "Motivation_Level",
+  "Internet_Access",
+  "Family_Income",
+  "Teacher_Quality",
+  "School_Type",
+  "Peer_Influence",
+  "Learning_Disabilities",
+  "Parental_Education_Level",
+  "Distance_from_Home",
+  "Gender"
+)
+```
+
+### Description of Qualitative Variables
+
+```{r qual-description-1, echo=FALSE}
+# Create a descriptive table
+qual_descriptions <- data.frame(
+  Variable = c(
+    "Parental_Involvement",
+    "Access_to_Resources",
+    "Extracurricular_Activities",
+    "Motivation_Level",
+    "Internet_Access",
+    "Family_Income",
+    "Teacher_Quality",
+    "School_Type",
+    "Peer_Influence",
+    "Learning_Disabilities",
+    "Parental_Education_Level",
+    "Distance_from_Home",
+    "Gender"
+  ),
+  Description = c(
+    "Level of parental support and involvement",
+    "Availability of educational resources",
+    "Participation in activities outside curriculum",
+    "Student's self-reported motivation level",
+    "Access to internet at home",
+    "Household income level",
+    "Quality of teaching staff",
+    "Type of educational institution",
+    "Effect of peers on academic behavior",
+    "Presence of learning disabilities",
+    "Highest education level of parents",
+    "Distance from home to school",
+    "Student's gender"
+  ),
+  Type = c(
+    "Ordinal",
+    "Ordinal",
+    "Binary",
+    "Ordinal",
+    "Binary",
+    "Ordinal",
+    "Ordinal",
+    "Nominal",
+    "Ordinal",
+    "Binary",
+    "Ordinal",
+    "Ordinal",
+    "Nominal"
+  )
+)
+
+# Display first 10 variables
+qual_descriptions[1:10, ]
+```
+
+```{r qual-description-2, echo=FALSE}
+# Display remaining 3 variables
+qual_descriptions[11:13, ]
+```
+
+### Summary Statistics for Qualitative Variables
+
+```{r qual-summary, eval=FALSE}
+# Display frequency distributions for qualitative variables
+lapply(data[, qual_vars], table)
+```
+
+```{r qual-summary-display-1, echo=FALSE}
+# Create summary table for first 10 qualitative variables
+qual_summary_1 <- data.frame(
+  Variable = character(),
+  Unique_Values = character(),
+  Mode = character(),
+  Mode_Count = integer(),
+  stringsAsFactors = FALSE
+)
+
+for (var in qual_vars[1:10]) {
+  # Get frequency table
+  freq <- table(data[[var]], useNA = "ifany")
+  
+  # Get unique values (excluding NA if present)
+  unique_vals <- names(freq)[names(freq) != ""]
+  unique_vals_str <- paste(unique_vals, collapse = ", ")
+  
+  # Get mode (most common category)
+  mode_idx <- which.max(freq)
+  mode_val <- names(freq)[mode_idx]
+  mode_count <- as.integer(freq[mode_idx])
+  
+  qual_summary_1 <- rbind(qual_summary_1, data.frame(
+    Variable = var,
+    Unique_Values = unique_vals_str,
+    Mode = mode_val,
+    Mode_Count = mode_count,
+    stringsAsFactors = FALSE
+  ))
+}
+
+qual_summary_1
+```
+
+```{r qual-summary-display-2, echo=FALSE}
+# Create summary table for remaining 3 qualitative variables
+qual_summary_2 <- data.frame(
+  Variable = character(),
+  Unique_Values = character(),
+  Mode = character(),
+  Mode_Count = integer(),
+  stringsAsFactors = FALSE
+)
+
+for (var in qual_vars[11:13]) {
+  # Get frequency table
+  freq <- table(data[[var]], useNA = "ifany")
+  
+  # Get unique values (excluding NA if present)
+  unique_vals <- names(freq)[names(freq) != ""]
+  unique_vals_str <- paste(unique_vals, collapse = ", ")
+  
+  # Get mode (most common category)
+  mode_idx <- which.max(freq)
+  mode_val <- names(freq)[mode_idx]
+  mode_count <- as.integer(freq[mode_idx])
+  
+  qual_summary_2 <- rbind(qual_summary_2, data.frame(
+    Variable = var,
+    Unique_Values = unique_vals_str,
+    Mode = mode_val,
+    Mode_Count = mode_count,
+    stringsAsFactors = FALSE
+  ))
+}
+
+qual_summary_2
+```
+
+Observations from Qualitative Data:
+
+1. Binary Variables (Yes/No or two-category variables)
+   - Extracurricular_Activities: Participation in extracurricular activities
+   - Internet_Access: Home internet availability  
+   - Learning_Disabilities: Presence of learning disabilities
+
+2. Ordinal Variables (Ordered categories)
+   - Parental_Involvement: Low, Medium, High
+   - Access_to_Resources: Low, Medium, High
+   - Motivation_Level: Low, Medium, High
+   - Family_Income: Low, Medium, High
+   - Teacher_Quality: Low, Medium, High
+   - Peer_Influence: Negative, Neutral, Positive
+   - Parental_Education_Level: High School, College, Postgraduate
+   - Distance_from_Home: Near, Moderate, Far
+
+3. Nominal Variables (Unordered categories)
+   - School_Type: Public, Private
+   - Gender: Male, Female
+
+---
+
+# Data Quality Assessment: Quantitative Variables
+
+## Missing Values Detection
+
+### Missing Value Analysis
+
+```{r missing-analysis}
+# Select quantitative variables including target
+quant_data <- data %>%
+  select(all_of(c(quant_vars, target_var)))
+
+# Calculate missing value statistics
+missing_stats <- data.frame(
+  Variable = names(quant_data),
+  Missing_Count = colSums(is.na(quant_data)),
+  Total_Count = nrow(quant_data),
+  Missing_Percentage = round(
+    colSums(is.na(quant_data)) / nrow(quant_data) * 100, 3
+  )
+)
+
+# Display table
+missing_stats
+```
+
+### Overall Missing Data Summary
+
+```{r missing-summary, results="hide"}
+total_missing <- sum(is.na(quant_data))
+total_points <- nrow(quant_data) * ncol(quant_data)
+missing_rate <- round(total_missing / total_points * 100, 3)
+complete_cases <- sum(complete.cases(quant_data))
+incomplete_cases <- sum(!complete.cases(quant_data))
+complete_pct <- round(complete_cases / nrow(quant_data) * 100, 2)
+incomplete_pct <- round(incomplete_cases / nrow(quant_data) * 100, 2)
+```
+
+Missing Data Statistics
+
+- Total missing values: $`r total_missing`$
+- Overall missingness rate: $`r missing_rate`\%$
+- Complete cases: $`r complete_cases`$ ($`r complete_pct`\%$)
+- Incomplete cases: $`r incomplete_cases`$ ($`r incomplete_pct`\%$)
+
+### Missing Values Visualization
+
+#### Bar Plot of Missing Counts
+
+```{r missing-barplot, fig.cap="Figure 1: Count of missing values by variable", fig.width=10, fig.height=6}
+# Calculate missing values and percentages
+missing_counts <- colSums(is.na(quant_data))
+total_rows <- nrow(quant_data)
+missing_percentage <- round((missing_counts / total_rows) * 100, 2)
+
+# Create data frame for visualization
+missing_data <- data.frame(
+  Variable = names(missing_counts),
+  Missing_Count = as.numeric(missing_counts),
+  Missing_Percentage = missing_percentage,
+  row.names = NULL
+)
+
+# Create ggplot2 visualization
+ggplot(missing_data,
+  aes(x = reorder(Variable, -Missing_Count),
+    y = Missing_Count,
+    fill = Missing_Percentage)) +
+  geom_bar(stat = "identity") +
+  geom_text(
+    aes(
+      label = paste0(
+        Missing_Count, "\n(", Missing_Percentage, "%)"
+      )
+    ),
+    vjust = -0.3, size = 3.5, fontface = "bold") +
+  scale_fill_gradient(low = "#90EE90", high = "#E74C3C", name = "Missing %") +
+  labs(
+    title = "Missing Values Summary",
+    subtitle = "Count and percentage of missing values per variable",
+    x = "Variable",
+    y = "Number of Missing Values"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    panel.grid.major.y = element_line(color = "#e0e0e0", size = 0.3),
+    panel.grid.minor.y = element_blank()
+  )
+```
+
+Interpretation: 
+
+- Missing values are negligible across all quantitative variables ($<0.05\%$ each). 
+- Only Exam_Score, Physical_Activity, and Attendance show small counts of missing data. 
+- These minimal gaps ($10$ total cells out of $46,249$) will be handled efficiently via KNN imputation.
+
+## Outliers Detection
+
+### Outlier Detection Function
+
+```{r outlier-detection}
+# Define IQR outlier detection function
+detect_outliers_iqr <- function(x) {
+  q1 <- quantile(x, 0.25, na.rm = TRUE)
+  q3 <- quantile(x, 0.75, na.rm = TRUE)
+  iqr <- q3 - q1
+  lower_bound <- q1 - 1.5 * iqr
+  upper_bound <- q3 + 1.5 * iqr
+
+  outliers <- x[x < lower_bound | x > upper_bound]
+  outlier_indices <- which(x < lower_bound | x > upper_bound)
+
+  list(
+    lower_bound = lower_bound,
+    upper_bound = upper_bound,
+    outliers = outliers,
+    outlier_indices = outlier_indices,
+    n_outliers = length(outliers)
+  )
+}
+
+# Detect outliers before any treatment
+initial_outlier_report <- data.frame(
+  Variable = character(),
+  Outliers_Detected = integer(),
+  Outlier_Percentage = numeric(),
+  Lower_Bound = numeric(),
+  Upper_Bound = numeric(),
+  stringsAsFactors = FALSE
+)
+
+# Detect outliers using IQR method
+for (col in names(quant_data)) {
+  result <- detect_outliers_iqr(quant_data[[col]])
+
+  initial_outlier_report <- rbind(initial_outlier_report, data.frame(
+    Variable = col,
+    Outliers_Detected = result$n_outliers,
+    Outlier_Percentage = round(result$n_outliers / nrow(quant_data) * 100, 2),
+    Lower_Bound = round(result$lower_bound, 2),
+    Upper_Bound = round(result$upper_bound, 2),
+    stringsAsFactors = FALSE
+  ))
+}
+
+# Display outlier detection results
+initial_outlier_report
+```
+
+### Outlier Visualizations
+
+#### Boxplots Showing Outliers
+
+```{r outlier-boxplots, fig.width=14, fig.height=10, fig.cap="Figure 2: Boxplots showing outliers for each variable"}
+quant_data_long <- quant_data %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "Value")
+
+ggplot(quant_data_long, aes(x = Variable, y = Value, fill = Variable)) +
+  geom_boxplot(outlier.color = "#E74C3C",
+    outlier.shape = 16, outlier.size = 2, alpha = 0.7) +
+  facet_wrap(~ Variable, scales = "free", ncol = 3) +
+  scale_fill_brewer(palette = "Set3") +
+  labs(
+    title = "Outlier Detection Using IQR Method",
+    subtitle = paste(
+      "Red points indicate outliers",
+      "(values beyond 1.5 × IQR from quartiles)"
+    ),
+    x = "",
+    y = "Value"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold", size = 11),
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    panel.border = element_rect(color = "#e0e0e0", fill = NA, size = 0.5)
+  )
+```
+
+Interpretation: 
+
+- Exam_Score and Tutoring_Sessions display the most extreme outliers (red points). 
+- Sleep_Hours and Previous_Scores show tight, normally-distributed ranges. 
+- Attendance has one notable low outlier ($-91$), indicating a data entry error requiring correction.
+
+#### Outlier Count Bar Plot
+
+```{r outlier-barplot, fig.width=10, fig.height=6, fig.cap="Figure 3: Number of outliers detected per variable"}
+ggplot(initial_outlier_report,
+  aes(x = reorder(Variable, -Outliers_Detected),
+    y = Outliers_Detected,
+    fill = Outlier_Percentage)) +
+  geom_bar(stat = "identity") +
+  geom_text(
+    aes(
+      label = paste0(
+        Outliers_Detected, "\n(", Outlier_Percentage, "%)"
+      )
+    ),
+    vjust = -0.3, size = 3.5, fontface = "bold") +
+  scale_fill_gradient(low = "#90EE90", high = "#E74C3C", name = "Outlier %") +
+  labs(
+    title = "Outlier Detection Summary",
+    subtitle = "Count and percentage of outliers per variable using IQR method",
+    x = "Variable",
+    y = "Number of Outliers"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    panel.grid.major.y = element_line(color = "#e0e0e0", size = 0.3),
+    panel.grid.minor.y = element_blank()
+  )
+```
+
+Interpretation: 
+
+- Tutoring_Sessions dominates with $431$ outliers ($6.52\%$), reflecting naturally right-skewed usage. 
+- Exam_Score shows $107$ outliers ($1.62\%$), indicating performance variance. 
+- Other variables exhibit outliers $<1\%$, confirming they are largely in plausible ranges despite the presence of extreme values.
+
+---
+
+# Data Quality Assessment: Qualitative Variables
+
+## Missing Values Detection
+
+### Missing Value Analysis
+
+```{r missing-analysis-qual}
+# Select qualitative variables only
+qual_data <- data %>%
+  select(all_of(qual_vars))
+
+# Calculate missing value statistics
+qual_missing_stats <- data.frame(
+  Variable = names(qual_data),
+  Missing_Count = colSums(is.na(qual_data)),
+  Total_Count = nrow(qual_data),
+  Missing_Percentage = round(
+    colSums(is.na(qual_data)) / nrow(qual_data) * 100, 3
+  )
+)
+
+# Display tables (split 1-10 and 11-13)
+qual_missing_stats[1:10, ]
+```
+
+```{r missing-analysis-qual-2, echo=FALSE}
+qual_missing_stats[11:13, ]
+```
+
+### Overall Missing Data Summary
+
+```{r missing-summary-qual, results="hide"}
+qual_total_missing <- sum(is.na(qual_data))
+qual_total_points <- nrow(qual_data) * ncol(qual_data)
+qual_missing_rate <- round(qual_total_missing / qual_total_points * 100, 3)
+qual_complete_cases <- sum(complete.cases(qual_data))
+qual_incomplete_cases <- sum(!complete.cases(qual_data))
+qual_complete_pct <- round(qual_complete_cases / nrow(qual_data) * 100, 2)
+qual_incomplete_pct <- round(qual_incomplete_cases / nrow(qual_data) * 100, 2)
+```
+
+Missing Data Statistics
+
+- Total missing values: $`r qual_total_missing`$
+- Overall missingness rate: $`r qual_missing_rate`\%$
+- Complete cases: $`r qual_complete_cases`$ ($`r qual_complete_pct`\%$)
+- Incomplete cases: $`r qual_incomplete_cases`$ ($`r qual_incomplete_pct`\%$)
+
+### Missing Values Visualization
+
+#### Bar Plot of Missing Counts
+
+```{r missing-barplot-qual, fig.cap="Figure 8: Count of missing values by qualitative variable", fig.width=10, fig.height=6}
+# Calculate missing values and percentages
+qual_missing_counts <- colSums(is.na(qual_data))
+qual_total_rows <- nrow(qual_data)
+qual_missing_percentage <- round((qual_missing_counts / qual_total_rows) * 100, 2)
+
+# Create data frame for visualization
+qual_missing_data <- data.frame(
+  Variable = names(qual_missing_counts),
+  Missing_Count = as.numeric(qual_missing_counts),
+  Missing_Percentage = qual_missing_percentage,
+  row.names = NULL
+)
+
+# Create ggplot2 visualization
+ggplot(qual_missing_data,
+  aes(x = reorder(Variable, -Missing_Count),
+    y = Missing_Count,
+    fill = Missing_Percentage)) +
+  geom_bar(stat = "identity") +
+  geom_text(
+    aes(
+      label = paste0(
+        Missing_Count, "\n(", Missing_Percentage, "%)"
+      )
+    ),
+    vjust = -0.3, size = 3.5, fontface = "bold") +
+  scale_fill_gradient(low = "#90EE90", high = "#E74C3C", name = "Missing %") +
+  labs(
+    title = "Missing Values Summary",
+    subtitle = "Count and percentage of missing values per qualitative variable",
+    x = "Variable",
+    y = "Number of Missing Values"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    panel.grid.major.y = element_line(color = "#e0e0e0", size = 0.3),
+    panel.grid.minor.y = element_blank()
+  )
+```
+
+Interpretation:
+
+- NA values across qualitative variables are all zero (no true missing data detected by `is.na()`). 
+- However, the frequency distribution tables reveal blank/empty string values in several variables (see section 6.2.1), requiring treatment.
+- These blank values will be addressed in section 8 using mode imputation.
+
+## Category Frequency Distributions
+
+### Individual Frequency Distribution Tables
+
+```{r qual-frequency-setup, echo=FALSE, results='hide'}
+# Setup for individual frequency tables
+library(dplyr)
+library(kableExtra)
+
+# Explicit list of the 13 qualitative variables (ensures consistent ordering)
+qual_vars <- c(
+  "Parental_Involvement",
+  "Access_to_Resources",
+  "Extracurricular_Activities",
+  "Motivation_Level",
+  "Internet_Access",
+  "Family_Income",
+  "Teacher_Quality",
+  "School_Type",
+  "Peer_Influence",
+  "Learning_Disabilities",
+  "Parental_Education_Level",
+  "Distance_from_Home",
+  "Gender"
+)
+```
+
+Frequency distribution for: Parental_Involvement
+
+```{r qual-Parental_Involvement, echo=FALSE, results='asis'}
+var_name <- "Parental_Involvement"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Access_to_Resources
+
+```{r qual-Access_to_Resources, echo=FALSE, results='asis'}
+var_name <- "Access_to_Resources"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Extracurricular_Activities
+
+```{r qual-Extracurricular_Activities, echo=FALSE, results='asis'}
+var_name <- "Extracurricular_Activities"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Motivation_Level
+
+```{r qual-Motivation_Level, echo=FALSE, results='asis'}
+var_name <- "Motivation_Level"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Internet_Access
+
+```{r qual-Internet_Access, echo=FALSE, results='asis'}
+var_name <- "Internet_Access"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Family_Income
+
+```{r qual-Family_Income, echo=FALSE, results='asis'}
+var_name <- "Family_Income"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Teacher_Quality
+
+```{r qual-Teacher_Quality, echo=FALSE, results='asis'}
+var_name <- "Teacher_Quality"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: School_Type
+
+```{r qual-School_Type, echo=FALSE, results='asis'}
+var_name <- "School_Type"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Peer_Influence
+
+```{r qual-Peer_Influence, echo=FALSE, results='asis'}
+var_name <- "Peer_Influence"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Learning_Disabilities
+
+```{r qual-Learning_Disabilities, echo=FALSE, results='asis'}
+var_name <- "Learning_Disabilities"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Parental_Education_Level
+
+```{r qual-Parental_Education_Level, echo=FALSE, results='asis'}
+var_name <- "Parental_Education_Level"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Distance_from_Home
+
+```{r qual-Distance_from_Home, echo=FALSE, results='asis'}
+var_name <- "Distance_from_Home"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+Frequency distribution for: Gender
+
+```{r qual-Gender, echo=FALSE, results='asis'}
+var_name <- "Gender"
+tbl <- qual_data %>%
+  filter(!is.na(.data[[var_name]]) & .data[[var_name]] != "") %>%
+  group_by_at(var_name) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2)) %>%
+  arrange(desc(Count))
+tbl
+```
+
+### Category Frequency Visualization
+
+```{r qual-frequency-barplot, fig.width=12, fig.height=10, fig.cap="Figure 9: Category distributions across qualitative variables"}
+qual_freq_long <- qual_data %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "Level") %>%
+  filter(!is.na(Level) & Level != "") %>%
+  group_by(Variable, Level) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  group_by(Variable) %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2))
+
+ggplot(qual_freq_long, aes(x = Level, y = Count, fill = Percentage)) +
+  geom_col() +
+  geom_text(aes(label = paste0(Count, "\n(", Percentage, "%)")),
+            vjust = -0.15, size = 3, fontface = "bold") +
+  scale_fill_gradient(low = "#90EE90", high = "#E74C3C", name = "Share %") +
+  facet_wrap(~ Variable, scales = "free", ncol = 3) +
+  labs(
+    title = "Distribution of Categorical Levels",
+    subtitle = "Counts and percentages by category",
+    x = "Category",
+    y = "Count"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    strip.text = element_text(face = "bold", size = 10),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
+    panel.grid.major.y = element_line(color = "#e0e0e0", size = 0.3),
+    panel.grid.minor.y = element_blank()
+  )
+```
+ 
+Interpretation:
+
+- The panelled bar chart reveals distinct distributional patterns across the categorical predictors. 
+- Ordinal measures such as Parental_Involvement, Access_to_Resources and Motivation_Level concentrate around the "Medium" category, while binary indicators (e.g., Internet_Access, Extracurricular_Activities) are skewed toward the affirmative category. 
+- Several variables (Teacher_Quality, Parental_Education_Level, Distance_from_Home) exhibit pronounced modal dominance and therefore imbalanced category frequencies; School_Type is largely Public. 
+- These imbalances suggest that low-frequency groups may have limited inferential power and should be considered when selecting tests or modeling strategies.
+
+---
+
+# Data Treatement & Transformation
+
+## Treatment Philosophy and Rationale
+
+This section documents the systematic data preparation workflow applied to all quantitative variables to ensure analysis readiness and statistical validity. The treatment pipeline is deliberately sequenced to minimize bias and error propagation at each stage, resulting in a dataset suitable for both parametric inference and predictive modeling.
+
+The underlying philosophy prioritizes domain expertise over algorithmic defaults: each transformation step is informed by the measurement constraints, distribution characteristics, and contextual knowledge of the dataset. We employ a conservative approach that preserves observations (through Winsorization rather than deletion) while maintaining statistical integrity.
+
+Processing sequence (designed to prevent error compounding):
+
+1. Domain Validation → Identify and convert physically impossible values to missing status
+2. Missing-Data Imputation → Validate MCAR assumption, then apply multivariate KNN to preserve covariance structure
+3. Outlier Treatment → Apply IQR-based Winsorization with domain-aware caps to limit statistical leverage without sample reduction
+4. Standardization → Compute final Z-scores on treated data to enable fair comparison across variables with different scales
+
+## Step 1: Invalid Values Treatment
+
+### Overview
+
+Domain validation is the first and foundational step of data treatment. This process identifies values that violate logical constraints (e.g., negative hours studied, attendance exceeding $100\%$, sleep duration exceeding $24$ hours) and converts them to missing. By catching domain violations early, we prevent downstream imputation and statistical methods from operating on physically impossible data, which would introduce systematic bias. The identified errors are documented, quantified, and converted to NA before proceeding to imputation.
+
+### Identification of Domain Violations
+
+```{r domain-validation}
+# Define valid ranges based on domain knowledge and measurement constraints
+valid_ranges <- data.frame(
+  Variable = c("Hours_Studied", "Attendance", "Sleep_Hours",
+               "Previous_Scores", "Tutoring_Sessions",
+               "Physical_Activity", "Exam_Score"),
+  Min_Valid = c(0, 0, 0, 0, 0, 0, 0),
+  Max_Valid = c(168, 100, 24, 100, NA, 168, 100),
+  Description = c(
+    "Hours per week (max 168)",
+    "Percentage score (0-100)",
+    "Hours per day (physical limit)",
+    "Test score (0-100 scale)",
+    "No upper limit (variable)",
+    "Hours per week",
+    "Test score (0-100 scale)"
+  ),
+  stringsAsFactors = FALSE
+)
+```
+
+```{r valid-ranges-display, echo=FALSE}
+# Display as paged table
+valid_ranges
+```
+
+### Implementation of Error Detection and Correction
+
+```{r domain-error-detection}
+# Create copy of data for correction
+quant_data_corrected <- quant_data
+
+# Initialize error tracking dataframe
+error_report <- data.frame(
+  Variable = character(),
+  Errors_Detected = integer(),
+  Error_Percentage = numeric(),
+  Error_Type = character(),
+  Sample_Values = character(),
+  stringsAsFactors = FALSE
+)
+
+# Detect and flag domain violations
+for (i in seq_len(nrow(valid_ranges))) {
+  var <- valid_ranges$Variable[i]
+  min_val <- valid_ranges$Min_Valid[i]
+  max_val <- valid_ranges$Max_Valid[i]
+
+  # Count errors below minimum
+  below_min_indices <- which(quant_data_corrected[[var]] < min_val)
+  below_min_count <- length(below_min_indices)
+
+  # Count errors above maximum (if maximum exists)
+  above_max_count <- 0
+  above_max_indices <- integer()
+  if (!is.na(max_val)) {
+    above_max_indices <- which(quant_data_corrected[[var]] > max_val)
+    above_max_count <- length(above_max_indices)
+  }
+
+  # Record below-minimum errors
+  if (below_min_count > 0) {
+    sample_vals <- paste(
+      unique(quant_data_corrected[[var]][below_min_indices])[1:min(
+        3, below_min_count
+      )],
+      collapse = ", "
+    )
+    error_report <- rbind(error_report, data.frame(
+      Variable = var,
+      Errors_Detected = below_min_count,
+      Error_Percentage = round(
+        below_min_count / nrow(quant_data_corrected) * 100, 3
+      ),
+      Error_Type = "Below minimum",
+      Sample_Values = sample_vals,
+      stringsAsFactors = FALSE
+    ))
+    quant_data_corrected[[var]][below_min_indices] <- NA
+  }
+
+  # Record above-maximum errors
+  if (above_max_count > 0) {
+    sample_vals <- paste(
+      unique(quant_data_corrected[[var]][above_max_indices])[1:min(
+        3, above_max_count
+      )],
+      collapse = ", "
+    )
+    error_report <- rbind(error_report, data.frame(
+      Variable = var,
+      Errors_Detected = above_max_count,
+      Error_Percentage = round(
+        above_max_count / nrow(quant_data_corrected) * 100, 3
+      ),
+      Error_Type = "Above maximum",
+      Sample_Values = sample_vals,
+      stringsAsFactors = FALSE
+    ))
+    quant_data_corrected[[var]][above_max_indices] <- NA
+  }
+}
+```
+
+```{r error-report-display, echo=FALSE}
+# Display as paged table
+error_report
+```
+
+### Summary of Errors Corrected
+
+```{r error-summary, results="hide"}
+total_errors_detected <- sum(error_report$Errors_Detected)
+vars_with_errors <- unique(error_report$Variable)
+```
+
+- Total domain errors detected and converted to NA: $`r total_errors_detected`$
+- Variables affected: `r paste(vars_with_errors, collapse = ", ")`
+
+### Post-Correction Missing Values Summary
+
+```{r post-correction-missing}
+missing_after_correction <- data.frame(
+  Variable = names(quant_data_corrected),
+  Original_Missing = colSums(is.na(quant_data)),
+  Errors_Converted = colSums(is.na(quant_data_corrected)) -
+    colSums(is.na(quant_data)),
+  Total_Missing = colSums(is.na(quant_data_corrected)),
+  Missing_Percentage = round(
+               colSums(is.na(quant_data_corrected)) /
+                 nrow(quant_data_corrected) * 100, 3
+  )
+)
+```
+
+```{r post-correction-missing-display, echo=FALSE}
+rownames(missing_after_correction) <- NULL
+missing_after_correction
+```
+
+## Step 2: Missing Values Imputation
+
+### Overview
+
+After identifying and converting domain errors to missing values, we proceed to imputation to restore sample size while preserving relationships among variables. This step employs Little's MCAR test to validate that missing data are Missing Completely at Random (not dependent on unobserved variables), which justifies multivariate imputation methods. We use k-Nearest Neighbor (KNN) imputation, which is particularly suited to this context because it preserves multivariate relationships, is non-parametric (no distributional assumptions), and maintains the scale and natural clustering of the data.
+
+### Missingness Mechanism Assessment
+
+#### Little's MCAR Test
+
+```{r mcar-test, results="hide"}
+# Calculate missingness statistics
+vars_with_missing <- names(quant_data_corrected)[colSums(is.na(quant_data_corrected)) > 0]
+total_missing_now <- sum(is.na(quant_data_corrected))
+total_cells <- nrow(quant_data_corrected) * ncol(quant_data_corrected)
+missing_pct <- round(total_missing_now / total_cells * 100, 3)
+
+# Perform Little's MCAR test
+mcar_test_result <- mcar_test(quant_data_corrected)
+mcar_statistic <- mcar_test_result$statistic
+mcar_df <- mcar_test_result$df
+mcar_p_value <- mcar_test_result$p.value
+```
+
+- Affected variables: `r if (length(vars_with_missing) > 0) paste(vars_with_missing, collapse = ", ") else "None"`
+- Missingness rate: $`r missing_pct`\%$ ($`r total_missing_now`$ of $`r total_cells`$ cells)
+- Test statistic: $\chi^2 = `r round(mcar_statistic, 3)`$ (df = $`r mcar_df`$)
+- p-value: $`r round(mcar_p_value, 4)`$
+- Decision: `r ifelse(mcar_p_value > 0.05, "MCAR assumption holds", "MCAR violated")` $(\alpha = 0.05)$
+
+#### Missingness Pattern Visualization
+
+```{r missing-pattern-viz, fig.width=10, fig.height=6, fig.cap="Figure 4: Missingness pattern after error correction"}
+VIM::aggr(
+  quant_data_corrected,
+  col = c("#1f77b4", "#ff7f0e"),
+  numbers = TRUE,
+  sortVars = TRUE,
+  labels = names(quant_data_corrected),
+  cex.axis = 0.8,
+  gap = 3,
+  ylab = c("Histogram of missing data", "Pattern of missing data")
+)
+```
+
+```{r missing-corrected-summary-table, echo=FALSE}
+# Create summary table of variables sorted by missing values (after error correction)
+missing_corrected_summary <- data.frame(
+  Variable = names(quant_data_corrected),
+  Missing_Count = colSums(is.na(quant_data_corrected)),
+  Total_Observations = nrow(quant_data_corrected),
+  Missing_Proportion = round(colSums(is.na(quant_data_corrected)) / nrow(quant_data_corrected), 10)
+)
+
+# Sort by missing count (descending)
+missing_corrected_summary <- missing_corrected_summary[order(-missing_corrected_summary$Missing_Count), ]
+rownames(missing_corrected_summary) <- NULL
+
+# Display as table
+missing_corrected_summary
+```
+
+Interpretation: 
+
+- The missingness pattern is sparse and scattered with no clear structure. 
+- Exam_Score, Attendance, and Physical_Activity are the most affected variables.
+- The lack of clustering or systematic patterns supports the MCAR assumption.
+
+#### Assessment Summary
+
+KNN imputation is appropriate and will not introduce systematic bias while preserving variable correlations.
+
+### KNN Imputation Method
+
+#### Method Selection Rationale
+
+K-Nearest Neighbors imputation is selected based on:
+
+1. Low Missingness: Total missing $< 1\%$ after error correction
+2. MCAR Assumption: Missingness is random and negligible (validated by Little's test)
+3. Multivariate Preservation: KNN maintains correlations crucial for downstream analysis
+4. Non-parametric Nature: No normality assumption required
+5. Local Structure: Retains patterns in data neighborhood
+
+#### Methodological Framework
+
+The KNN imputation algorithm operates through the following steps:
+
+1. Distance Calculation: For each incomplete observation $i$, compute distances to all complete observations using available (non-missing) features
+2. Neighbor Selection: Identify the $k$ observations with the smallest distances to observation $i$
+3. Value Imputation: Impute the missing value as:
+   $$\hat{x}_i = \frac{\sum_{j=1}^{k} w_j \cdot x_j}{\sum_{j=1}^{k} w_j}$$
+   where $w_j = \frac{1}{d_j}$ (inverse distance weighting) and $d_j$ is the distance to the $j$-th neighbor
+4. Iteration: Repeat for all observations with missing values
+
+Distance Metric: Euclidean distance is employed:
+$$d(i, j) = \sqrt{\sum_{p=1}^{P} (x_{ip} - x_{jp})^2}$$
+where $P$ represents the number of available features for comparison.
+
+#### Parameter Selection: Choice of k
+
+The selection of $k = 5$ neighbors is based on the following considerations:
+
+Bias-Variance Trade-off:
+
+- Small k ($k = 1$-$3$): Low bias but high variance; imputed values closely match individual neighbors but are sensitive to local noise and outliers
+- Large k ($k \geq 10$): Low variance but high bias; imputed values are stable but may oversmooth local patterns and fail to capture heterogeneity
+- Moderate k ($k = 5$-$7$): Balanced trade-off; captures local structure while maintaining robustness
+
+#### Advantages Over Alternative Methods
+
+Why KNN is Optimal for This Dataset:
+
+- MCAR assumption validated → single imputation is defensible
+- Low missingness ($< 1\%$) → uncertainty from imputation is negligible
+- Mixed distributional shapes → non-parametric method preferred
+- Preservation of correlations → critical for subsequent regression analysis
+
+#### Preprocessing: Temporary Standardization
+
+```{r knn-standardization, results="hide"}
+# TEMPORARY standardization for KNN distance calculation only
+# Note: Data will be back-transformed to original scale after imputation
+quant_data_scaled <- scale(quant_data_corrected)
+
+# Store scaling parameters for back-transformation
+scaling_params <- data.frame(
+  Variable = colnames(quant_data_corrected),
+  Mean = attr(quant_data_scaled, "scaled:center"),
+  SD = attr(quant_data_scaled, "scaled:scale"),
+  stringsAsFactors = FALSE
+)
+```
+
+Without standardization, variables with larger numerical ranges (e.g., Attendance: $0$-$100$) would dominate distance calculations relative to variables with smaller ranges (e.g., Sleep_Hours: $4$-$10$), introducing scale-induced bias.
+
+Z-score standardization ensures equal weighting across variables:
+$$z_{ip} = \frac{x_{ip} - \bar{x}_p}{s_p}$$
+
+This standardization is *temporary* and applied solely for distance computation. 
+
+Imputed values are immediately back-transformed to the original scale to preserve interpretability and domain constraints.
+
+#### KNN Algorithm Execution
+
+```{r knn-imputation, results="hide", message=FALSE}
+# Apply KNN imputation with k=5 (imp_var = FALSE prevents indicator columns)
+quant_data_imputed_scaled <- kNN(as.data.frame(quant_data_scaled), k = 5, imp_var = FALSE)
+
+# Verify we have only the original columns
+stopifnot(ncol(quant_data_imputed_scaled) == ncol(quant_data_corrected))
+
+# Back-transform to original scale using stored parameters
+quant_data_imputed <- as.data.frame(
+  mapply(
+    function(col_data, mean_val, sd_val) {
+      col_data * sd_val + mean_val
+    },
+    as.data.frame(quant_data_imputed_scaled),
+    scaling_params$Mean,
+    scaling_params$SD,
+    SIMPLIFY = FALSE
+  )
+)
+
+# Ensure column names are preserved
+colnames(quant_data_imputed) <- colnames(quant_data_corrected)
+
+n_obs_processed <- nrow(quant_data_imputed)
+n_vars_imputed <- ncol(quant_data_imputed)
+```
+
+#### Implementation Summary
+
+- k parameter: $5$ neighbors
+- Distance metric: Euclidean (on standardized data)
+- Weighting scheme: Inverse distance (closer neighbors contribute more)
+- Observations processed: $`r n_obs_processed`$
+- Variables imputed: $`r n_vars_imputed`$
+- Data scale: Back-transformed to original units (non-standardized)
+
+Quality Assurance Notes:
+
+- Imputation performed on standardized data to ensure unbiased distance calculations
+- Back-transformation guarantees domain-appropriate values (e.g., percentages remain in $[0, 100]$)
+- No imputation indicator variables created (`imp_var = FALSE`) to maintain dataset parsimony
+
+### Imputation Quality Validation
+
+#### Data Completeness Verification
+
+```{r imputation-validation, results="hide"}
+complete_indices <- complete.cases(quant_data_corrected)
+complete_count <- sum(complete_indices)
+incomplete_count <- sum(!complete_indices)
+
+common_cols <- intersect(colnames(quant_data_corrected), colnames(quant_data_imputed))
+
+mean_before <- colMeans(
+  quant_data_corrected[, common_cols], na.rm = TRUE
+)
+mean_after <- colMeans(quant_data_imputed[, common_cols], na.rm = TRUE)
+mean_diff <- abs(mean_before - mean_after)
+pct_diff <- round(
+  (mean_diff / abs(mean_before + 0.01)) * 100, 2
+)
+
+validation_table <- data.frame(
+  Variable = names(mean_before),
+  Mean_Before = round(mean_before, 4),
+  Mean_After = round(mean_after, 4),
+  Absolute_Diff = round(mean_diff, 4),
+  Percent_Change = round((mean_diff / abs(mean_before)) * 100, 3)
+)
+```
+
+- Complete cases before imputation: $`r complete_count`$
+- Incomplete cases before imputation: $`r incomplete_count`$
+
+#### Mean Preservation Analysis
+
+```{r show-validation, echo=FALSE}
+# Display as paged table
+validation_table
+```
+
+#### Imputation Quality Results
+
+The following criteria are used to evaluate imputation quality based on mean preservation:
+
+```{r interpretation-guidelines, echo=FALSE}
+# Create interpretation guidelines table
+interpretation_guidelines <- data.frame(
+  Criterion = c(
+    "Mean Change < 1%",
+    "Mean Change 1-3%",
+    "Mean Change > 3%"
+  ),
+  Interpretation = c(
+    "Excellent imputation quality; minimal distributional impact",
+    "Acceptable and expected with low missingness rates",
+    "Warrants further investigation; potential systematic bias"
+  ),
+  stringsAsFactors = FALSE
+)
+
+# Display as formatted table
+interpretation_guidelines
+```
+
+All variables demonstrate mean changes $< 0.01\%$, substantially below the $1\%$ threshold for excellent quality. This indicates that KNN imputation achieved near-perfect preservation of the original data distribution.
+
+Quality Assurance Confirmation.
+
+- The imputation process successfully filled $`r total_missing_now`$ missing cells while preserving the multivariate structure and univariate distributions of all $`r n_vars_imputed`$ quantitative variables.
+- The resulting complete dataset is suitable for subsequent outlier treatment and standardization without concerns of imputation-induced artifacts.
+
+## Step 3: Outlier Treatment (Winsorization)
+
+### Overview
+
+Outlier treatment is essential for protecting parameter estimates from the high leverage of extreme observations. After imputation, we apply IQR-based Winsorization, which caps outlying values at domain-aware thresholds rather than deleting observations. This approach is preferred because it preserves sample size and multivariate structure while reducing the influence of rare (but plausible) extreme values on regression slopes, variance estimates, and subsequent standardization. Winsorization is particularly important here given the presence of naturally skewed variables like Tutoring_Sessions where extreme engagement is possible but not unreasonable.
+
+### Methodology
+
+#### What is Winsorization?
+
+Winsorization caps extreme observations at domain-aware thresholds so they remain in the dataset but cannot dominate parameter estimates. The transformation is:
+$$X_{\text{winsorized}} = \begin{cases}
+L & \text{if } X < L \\
+X & \text{if } L \leq X \leq U \\
+U & \text{if } X > U
+\end{cases}$$
+where $L$ and $U$ are lower/upper bounds derived from the IQR rule and then clipped to domain constraints.
+
+#### Why use Winsorization here?
+
+- Preserves sample size and statistical power (no deletions)
+- Reduces leverage of rare but plausible values, stabilizing regression and variance estimates
+- Aligns with domain limits (e.g., percentages in $[0,100]$, counts non-negative)
+- Keeps multivariate structure intact after imputation
+
+#### How bounds are set (IQR + domain constraints)
+
+- Compute $Q1$, $Q3$, and $\text{IQR} = Q3 - Q1$; provisional bounds: $Q1 - 1.5\times\text{IQR}$ and $Q3 + 1.5\times\text{IQR}$
+- Clip bounds to domain-valid ranges: percentages to $[0,100]$; counts/durations to $\geq 0$
+- For discrete counts (Tutoring_Sessions), round capped values to integers to preserve scale
+
+### Implementation
+
+#### Re-examination of Outliers After Imputation
+
+Outliers are re-checked on the imputed dataset using the IQR rule, with domain-aware bounds recorded before capping.
+
+```{r outlier-analysis-post-imputation}
+outlier_report_post_imputation <- data.frame(
+  Variable = character(),
+  Outliers_Detected = integer(),
+  Outlier_Percentage = numeric(),
+  Lower_Bound = numeric(),
+  Upper_Bound = numeric(),
+  Domain_Adjusted_Lower = numeric(),
+  Domain_Adjusted_Upper = numeric(),
+  Treatment_Rationale = character(),
+  stringsAsFactors = FALSE
+)
+
+for (col in names(quant_data_imputed)) {
+  result <- detect_outliers_iqr(quant_data_imputed[[col]])
+  
+  # Apply domain-specific constraints
+  adj_lower <- result$lower_bound
+  adj_upper <- result$upper_bound
+  
+  if (col == "Attendance") {
+    adj_lower <- max(result$lower_bound, 0)
+    adj_upper <- min(result$upper_bound, 100)
+  } else if (col == "Exam_Score") {
+    adj_lower <- max(result$lower_bound, 0)
+    adj_upper <- min(result$upper_bound, 100)
+  } else if (col == "Previous_Scores") {
+    adj_lower <- max(result$lower_bound, 0)
+    adj_upper <- min(result$upper_bound, 100)
+  } else if (col %in% c("Tutoring_Sessions", "Physical_Activity", 
+                        "Hours_Studied", "Sleep_Hours")) {
+    adj_lower <- max(result$lower_bound, 0)
+  }
+  
+  treatment <- case_when(
+    result$n_outliers == 0 ~ "No capping needed - No outliers detected",
+    col == "Tutoring_Sessions" ~ "Cap - Reduces leverage of extreme usage",
+    col == "Hours_Studied" ~ "Cap - Limits influence of extreme study patterns",
+    col == "Exam_Score" ~ "Cap - Reduces impact of extreme performance",
+    col == "Attendance" ~ "Cap - Limits influence of attendance extremes",
+    TRUE ~ "Cap if detected - Stabilizes statistical inference"
+  )
+  
+  outlier_report_post_imputation <- rbind(outlier_report_post_imputation, data.frame(
+    Variable = col,
+    Outliers_Detected = result$n_outliers,
+    Outlier_Percentage = round(result$n_outliers / nrow(quant_data_imputed) * 100, 3),
+    Lower_Bound = round(result$lower_bound, 2),
+    Upper_Bound = round(result$upper_bound, 2),
+    Domain_Adjusted_Lower = round(adj_lower, 2),
+    Domain_Adjusted_Upper = round(adj_upper, 2),
+    Treatment_Rationale = treatment,
+    stringsAsFactors = FALSE
+  ))
+}
+```
+
+```{r outlier-report-split, echo=FALSE}
+# Split outlier report into two tables
+library(dplyr)
+
+table1_outliers <- outlier_report_post_imputation %>%
+  select(Variable, Outliers_Detected, Outlier_Percentage, Lower_Bound, Upper_Bound)
+
+table2_outliers <- outlier_report_post_imputation %>%
+  select(Domain_Adjusted_Lower, Domain_Adjusted_Upper, Treatment_Rationale)
+
+# Print tables
+table1_outliers
+table2_outliers
+```
+
+#### Outlier Capping Procedure
+
+Domain-adjusted Winsorization is applied using the bounds above; capped values are rounded for discrete counts.
+
+```{r outlier-capping}
+# Create copy of imputed data for capping
+quant_data_capped <- quant_data_imputed
+
+# Identify discrete/count variables
+discrete_vars <- c("Tutoring_Sessions")
+
+# Initialize capping report
+capping_report <- data.frame(
+  Variable = character(),
+  Values_Capped = integer(),
+  Capping_Percentage = numeric(),
+  Lower_Bound = numeric(),
+  Upper_Bound = numeric(),
+  Domain_Adjusted_Lower = numeric(),
+  Domain_Adjusted_Upper = numeric(),
+  Values_Capped_Low = integer(),
+  Values_Capped_High = integer(),
+  stringsAsFactors = FALSE
+)
+
+# Apply capping for each variable
+for (col in names(quant_data_capped)) {
+  # Detect outliers using IQR method
+  result <- detect_outliers_iqr(quant_data_capped[[col]])
+  
+  # Apply domain-specific constraints to bounds
+  adj_lower <- result$lower_bound
+  adj_upper <- result$upper_bound
+  
+  if (col == "Attendance") {
+    adj_lower <- max(result$lower_bound, 0)
+    adj_upper <- min(result$upper_bound, 100)
+  } else if (col == "Exam_Score") {
+    adj_lower <- max(result$lower_bound, 0)
+    adj_upper <- min(result$upper_bound, 100)
+  } else if (col == "Previous_Scores") {
+    adj_lower <- max(result$lower_bound, 0)
+    adj_upper <- min(result$upper_bound, 100)
+  } else if (col %in% c("Tutoring_Sessions", "Physical_Activity", 
+                        "Hours_Studied", "Sleep_Hours")) {
+    adj_lower <- max(result$lower_bound, 0)
+  }
+  
+  # Count values to be capped using domain-adjusted bounds
+  low_indices <- which(quant_data_capped[[col]] < adj_lower)
+  high_indices <- which(quant_data_capped[[col]] > adj_upper)
+  
+  n_low <- length(low_indices)
+  n_high <- length(high_indices)
+  n_total <- n_low + n_high
+  
+  # Apply capping with domain-adjusted bounds
+  if (n_low > 0) {
+    quant_data_capped[[col]][low_indices] <- adj_lower
+  }
+  if (n_high > 0) {
+    quant_data_capped[[col]][high_indices] <- adj_upper
+  }
+  
+  # Round discrete variables to maintain integer nature
+  if (col %in% discrete_vars) {
+    quant_data_capped[[col]] <- round(quant_data_capped[[col]])
+  }
+  
+  # Record capping statistics
+  capping_report <- rbind(capping_report, data.frame(
+    Variable = col,
+    Values_Capped = n_total,
+    Capping_Percentage = round(n_total / nrow(quant_data_capped) * 100, 3),
+    Lower_Bound = round(result$lower_bound, 2),
+    Upper_Bound = round(result$upper_bound, 2),
+    Domain_Adjusted_Lower = round(adj_lower, 2),
+    Domain_Adjusted_Upper = round(adj_upper, 2),
+    Values_Capped_Low = n_low,
+    Values_Capped_High = n_high,
+    stringsAsFactors = FALSE
+  ))
+}
+```
+
+#### Capping Report:
+
+```{r capping-report-part1, echo=FALSE}
+# Display first part of capping report (columns 1-5)
+capping_report[, c("Variable", "Values_Capped", "Capping_Percentage", 
+                    "Lower_Bound", "Upper_Bound")]
+```
+
+
+```{r capping-report-part2, echo=FALSE}
+# Display second part of capping report (columns 6-9)
+capping_report[, c("Domain_Adjusted_Lower", "Domain_Adjusted_Upper", 
+                    "Values_Capped_Low", "Values_Capped_High")]
+```
+
+### Results
+
+```{r capping-summary, results="hide"}
+total_values_capped <- sum(capping_report$Values_Capped)
+total_observations <- nrow(quant_data_capped) * ncol(quant_data_capped)
+capping_rate <- round(total_values_capped / total_observations * 100, 3)
+```
+
+- Total values capped: $`r total_values_capped`$
+- Overall capping rate: $`r capping_rate`\%$
+- Status: ✓ Outliers successfully capped using IQR-based Winsorization
+
+Discrete variable handling: `Tutoring_Sessions` is rounded to integers because it represents a count of discrete events. Other variables (e.g., Physical_Activity, Sleep_Hours) may take fractional values and are not rounded.
+
+#### Visual Comparison: Before vs After Capping
+
+```{r capping-visualization, fig.width=10, fig.height=8, fig.cap="Figure 5: Distribution comparison before and after outlier capping"}
+# Prepare data for visualization
+before_capping <- quant_data_imputed %>%
+  mutate(Stage = "Before Capping") %>%
+  pivot_longer(cols = -Stage, names_to = "Variable", values_to = "Value")
+
+after_capping <- quant_data_capped %>%
+  mutate(Stage = "After Capping") %>%
+  pivot_longer(cols = -Stage, names_to = "Variable", values_to = "Value")
+
+# Verify capping effectiveness
+# Note: Count variables with natural right-skewness may still show statistical outliers
+for (var in unique(after_capping$Variable)) {
+  var_data <- after_capping$Value[after_capping$Variable == var]
+  outliers <- detect_outliers_iqr(var_data)
+  if (outliers$n_outliers > 0 && var == "Tutoring_Sessions") {
+    message(sprintf("Note: %s has %d values flagged as outliers due to natural right-skewness (expected)", 
+                    var, outliers$n_outliers))
+  } else if (outliers$n_outliers > 0) {
+    warning(sprintf("Variable %s still has %d outliers after capping!", 
+                    var, outliers$n_outliers))
+  }
+}
+
+combined_capping <- rbind(before_capping, after_capping)
+combined_capping$Stage <- factor(combined_capping$Stage,
+  levels = c("Before Capping", "After Capping"))
+
+# Create comparison boxplot
+ggplot(combined_capping, aes(x = Stage, y = Value, fill = Stage)) +
+  geom_boxplot(outlier.color = "#E74C3C",
+    outlier.shape = 16, outlier.size = 1.5, alpha = 0.7) +
+  facet_wrap(~ Variable, scales = "free_y", ncol = 3) +
+  scale_fill_manual(values = c("Before Capping" = "#ffcccb",
+    "After Capping" = "#90EE90")) +
+  labs(
+    title = "Effect of Outlier Capping (Winsorization)",
+    subtitle = "After capping: extreme values limited to domain-appropriate boundaries",
+    x = "",
+    y = "Value"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    strip.text = element_text(face = "bold", size = 10),
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    panel.border = element_rect(color = "#e0e0e0", fill = NA, size = 0.5)
+  )
+```
+
+Interpretation: 
+
+- Winsorization successfully constrains extreme values to domain-appropriate limits. 
+- Exam_Score and Hours_Studied show compressed upper tails; extreme points shift inward but remain in the dataset. 
+- Sleep_Hours and Previous_Scores remain unaffected (no outliers). 
+- Capping preserves sample size while reducing leverage that could destabilize statistical inference.
+
+## Step 4: Data Transformation (Z-Score Standardization)
+
+### Overview
+
+The final transformation step applies Z-score standardization to the cleaned, imputed, and capped quantitative data. Standardization renders variables comparable on a unitless scale, enabling fair coefficient comparison in regression and other parametric analyses. By standardizing as the *final* step, we ensure that scaling parameters (mean and standard deviation) reflect the true analysis distribution and remain fixed for reproducible scoring of future data. This transformation is essential for proper interpretation of effect sizes and for meeting assumptions of many inferential tests.
+
+### Methodology
+
+#### What is Z-Score Standardization?
+
+Z-score standardization transforms each value to a unitless scale centered at zero with unit variance:
+$$Z = \frac{X - \mu}{\sigma}$$
+
+where $X$ is the original value (post-capping), $\mu$ is the sample mean, and $\sigma$ is the sample standard deviation. The result is a dimensionless value typically in $[-3, 3]$ with interpretable effect sizes.
+
+#### Why Standardize?
+
+1. Fair Coefficient Comparison: Standardized regression coefficients are directly comparable across predictors regardless of their original measurement units
+2. Statistical Test Assumptions: Many parametric tests benefit from or assume normalized scales
+3. Model Stability: Reduces numerical problems in optimization algorithms and improves interpretability
+4. Effect Size Interpretation: 
+
+A coefficient of $\beta = 0.5$ means a 1 SD increase in the predictor yields a 0.5 SD increase in the outcome
+
+#### Why After Capping?
+
+Standardization is performed as the *final* step so that:
+
+- Scaling parameters $(\mu, \sigma)$ reflect the actual analysis distribution (post-imputation, post-capping)
+- Outlier bounds are defined on the original domain-aware scale before any transformation
+- Reproducibility is maintained: stored parameters enable consistent scoring on future data
+
+### Implementation
+
+```{r apply-standardization, results="hide"}
+# Apply FINAL Z-score standardization for all subsequent analyses
+quant_data_scaled_final <- as.data.frame(scale(quant_data_capped))
+
+# Extract and store scaling parameters for reproducibility and interpretation
+final_scaling_params <- data.frame(
+  Variable = colnames(quant_data_capped),
+  Mean = attr(scale(quant_data_capped), "scaled:center"),
+  StdDev = attr(scale(quant_data_capped), "scaled:scale"),
+  Min_Original = sapply(quant_data_capped, min),
+  Max_Original = sapply(quant_data_capped, max),
+  stringsAsFactors = FALSE
+)
+```
+
+#### Scaling Parameters and Stored Metadata
+
+```{r display-scaling-params, echo=FALSE}
+# Display final scaling parameters
+final_scaling_params
+```
+
+### Results
+
+- All 7 quantitative variables have been standardized to Z-scores $(\mu = 0, \sigma = 1)$ on the treated dataset.
+- Scaling parameters stored in final_scaling_params for reproducible scoring and future data transformations.
+- Interpretation: 
+
+Standardized coefficients ($\beta$) now represent SD-based effect sizes, enabling direct comparison across predictors.
+- Usage: All subsequent analyses (correlation, regression, hypothesis testing) use quant_data_scaled_final.
+
+
+## Validation & Quality Check
+
+### Verification of Complete Imputation
+
+```{r post-treatment-missing}
+post_treatment_missing <- data.frame(
+  Variable = names(quant_data_capped),
+  Missing_Count = colSums(is.na(quant_data_capped)),
+  Missing_Percentage = round(colSums(is.na(quant_data_capped)) / nrow(quant_data_capped) * 100, 3)
+)
+```
+
+```{r post-treatment-missing-display, echo=FALSE}
+post_treatment_missing
+```
+
+```{r post-treatment-summary, results="hide"}
+total_missing_after <- sum(is.na(quant_data_capped))
+complete_cases_after <- sum(complete.cases(quant_data_capped))
+complete_pct_after <- round(
+  complete_cases_after / nrow(quant_data_capped) * 100, 2
+)
+```
+
+#### Post-Treatment Summary
+
+- Total missing values: $`r total_missing_after`$
+- Complete cases: $`r complete_cases_after`$ ($`r complete_pct_after`\%$)
+- Status: ✓ All missing values successfully imputed
+
+### Outlier Status Verification
+
+```{r post-treatment-outliers}
+outlier_report_final <- data.frame(
+  Variable = character(),
+  Outliers_Remaining = integer(),
+  Outlier_Percentage = numeric(),
+  stringsAsFactors = FALSE
+)
+
+for (col in names(quant_data_capped)) {
+  result <- detect_outliers_iqr(quant_data_capped[[col]])
+  
+  outlier_report_final <- rbind(outlier_report_final, data.frame(
+    Variable = col,
+    Outliers_Remaining = result$n_outliers,
+    Outlier_Percentage = round(result$n_outliers / nrow(quant_data_capped) * 100, 3),
+    stringsAsFactors = FALSE
+  ))
+}
+```
+
+```{r post-treatment-outliers-display, echo=FALSE}
+outlier_report_final
+```
+
+```{r outlier-verification-summary, results="hide"}
+total_outliers_remaining <- sum(outlier_report_final$Outliers_Remaining)
+tutoring_outliers <- outlier_report_final$Outliers_Remaining[outlier_report_final$Variable == "Tutoring_Sessions"]
+other_outliers <- total_outliers_remaining - tutoring_outliers
+```
+
+- Total outliers remaining: $`r total_outliers_remaining`$
+- Tutoring_Sessions: $`r tutoring_outliers`$ (expected due to natural right-skewness)
+- Other variables: $`r other_outliers`$
+
+Important Note on Tutoring_Sessions :
+
+- The $`r tutoring_outliers`$ remaining outliers in Tutoring_Sessions are expected and do not indicate a capping failure.
+- Natural distribution shape: Tutoring_Sessions is highly right-skewed (most students: 0-2 sessions; a few: 3-4 sessions).
+- Domain-appropriate capping: Values were capped at the domain-adjusted boundary (4 sessions after rounding).
+- Post-capping detection: Even after capping, these legitimately high values (3-4 sessions) remain extreme relative to the median (1 session), thus still exceeding $Q_3 + 1.5 \times \mathrm{IQR}$.
+- Plausible range: All capped values lie within realistic bounds for tutoring usage.
+
+### Visual Quality Comparison
+
+#### Distribution Comparison: Complete Treatment Pipeline
+
+```{r boxplot-comparison, fig.width=14, fig.height=10, fig.cap="Figure 6: Complete data treatment pipeline showing all stages"}
+before_long <- quant_data %>%
+  mutate(Stage = "1. Raw Data") %>%
+  pivot_longer(cols = -Stage, names_to = "Variable", values_to = "Value")
+
+after_imputation_long <- quant_data_imputed %>%
+  mutate(Stage = "2. After Imputation") %>%
+  pivot_longer(cols = -Stage, names_to = "Variable", values_to = "Value")
+
+after_capping_long <- quant_data_capped %>%
+  mutate(Stage = "3. After Capping") %>%
+  pivot_longer(cols = -Stage, names_to = "Variable", values_to = "Value")
+
+combined_data <- rbind(before_long, after_imputation_long, after_capping_long)
+combined_data$Stage <- factor(combined_data$Stage,
+  levels = c("1. Raw Data", "2. After Imputation", "3. After Capping"))
+
+ggplot(combined_data, aes(x = Stage, y = Value, fill = Stage)) +
+  geom_boxplot(outlier.color = "#E74C3C",
+    outlier.shape = 16, outlier.size = 1.5, alpha = 0.7) +
+  facet_wrap(~ Variable, scales = "free_y", ncol = 3) +
+  scale_fill_manual(values = c("1. Raw Data" = "#ffcccb",
+    "2. After Imputation" = "#ffd700",
+    "3. After Capping" = "#90EE90")) +
+  labs(
+    title = "Complete Data Treatment Pipeline",
+    subtitle = "Raw data → Error correction + KNN imputation → Domain-aware capping",
+    x = "",
+    y = "Value"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    strip.text = element_text(face = "bold", size = 10),
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
+    panel.border = element_rect(color = "#e0e0e0", fill = NA, size = 0.5)
+  )
+```
+
+Interpretation: 
+
+- The pipeline clearly shows data transformation across three stages. 
+- Raw Data (red) displays missing values and extreme outliers. 
+- After Imputation (yellow) fills gaps with minimal distributional change. 
+- After Capping (green) compresses tails while maintaining central tendencies. 
+- Variables like Exam_Score show dramatic reduction in extreme values, while Sleep_Hours remains stable.
+
+#### Density Plot Comparison
+
+```{r density-comparison, fig.width=14, fig.height=10, fig.cap="Figure 7: Density plots comparing original vs. treated data"}
+ggplot(combined_data, aes(x = Value, fill = Stage)) +
+  geom_density(alpha = 0.5) +
+  facet_wrap(~ Variable, scales = "free", ncol = 3) +
+  scale_fill_manual(values = c("1. Raw Data" = "#ffcccb",
+    "2. After Imputation" = "#ffd700",
+    "3. After Capping" = "#90EE90")) +
+  labs(
+    title = "Distribution Shape Comparison Across Treatment Stages",
+    subtitle = "Density plots showing distributional changes",
+    x = "Value",
+    y = "Density"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    strip.text = element_text(face = "bold", size = 10),
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    panel.border = element_rect(color = "#e0e0e0", fill = NA, size = 0.5)
+  )
+```
+
+Interpretation: 
+
+- Imputation (yellow) and capping (green) produce nearly identical distributional shapes to raw data (red) for most variables. 
+- Tutoring_Sessions shows persistent right-skewness at all stages (expected). 
+- Exam_Score develops a cleaner, more symmetric profile after treatment. 
+- The three-stage pipeline preserves natural data structures while systematically removing errors and controlling leverage.
+
+---
+
+# Qualitative Variable Treatment
+
+## Overview
+
+While section 6 confirmed that qualitative variables have zero true NA values (as detected by `is.na()`), the frequency distribution analysis (section 6.2.1) revealed the presence of blank/empty string values in several categorical variables. These blank entries represent missing or unrecorded data that must be treated before proceeding with statistical analysis.
+
+Blank values were detected in the following variables:
+
+ - Parental_Involvement: $1$ blank ($0.02\%$)
+ - Access_to_Resources: $2$ blanks ($0.03\%$)
+ - Extracurricular_Activities: $2$ blanks ($0.03\%$)
+ - Motivation_Level: $1$ blank ($0.02\%$)
+ - Internet_Access: $1$ blank ($0.02\%$)
+ - Family_Income: $1$ blank ($0.02\%$)
+ - Teacher_Quality: $79$ blanks ($1.20\%$)
+ - School_Type: $2$ blanks ($0.03\%$)
+ - Peer_Influence: $1$ blank ($0.02\%$)
+ - Parental_Education_Level: $90$ blanks ($1.36\%$)
+ - Distance_from_Home: $68$ blanks ($1.03\%$)
+ - Gender: $1$ blank ($0.02\%$)
+ - Learning_Disabilities: $0$ blanks
+
+Treatment Strategy: Mode imputation is employed to replace blank values with the most frequently occurring category for each variable. This approach is statistically sound for categorical data with low missingness rates ($<5\%$) and preserves the marginal distribution of each variable.
+
+## Rationale for Mode Imputation
+
+Mode imputation is selected based on the following considerations:
+
+1. Low Blank Rate: Total blank values represent $<1\%$ of qualitative data points, minimizing the impact of imputation on distributional properties.
+2. Categorical Nature: Unlike quantitative variables, categorical data do not support distance-based methods (e.g., KNN). Mode imputation is the standard univariate approach for categorical missing data.
+3. Preservation of Marginal Distributions: Replacing blanks with the mode maintains the frequency distribution and does not introduce artificial categories.
+4. Simplicity and Interpretability: Mode imputation is transparent and easily documented, ensuring reproducibility.
+5. Consistency with Quantitative Treatment: Just as KNN was used for quantitative variables, mode imputation serves as the categorical equivalent for handling sparse missingness.
+
+## Implementation
+
+### Blank Value Detection and Mode Calculation
+
+```{r blank-detection}
+# Create a copy of qual_data for treatment
+qual_data_treated <- qual_data
+
+# Initialize blank value report
+blank_report <- data.frame(
+  Variable = character(),
+  Blank_Count = integer(),
+  Blank_Percentage = numeric(),
+  Mode_Category = character(),
+  Mode_Count = integer(),
+  stringsAsFactors = FALSE
+)
+
+# Detect blanks and calculate mode for each variable
+for (var in names(qual_data_treated)) {
+  # Count blank values (empty strings)
+  blank_count <- sum(qual_data_treated[[var]] == "", na.rm = TRUE)
+  blank_pct <- round(blank_count / nrow(qual_data_treated) * 100, 3)
+  
+  # Calculate mode (excluding blanks and NA)
+  freq_table <- table(qual_data_treated[[var]][qual_data_treated[[var]] != "" & !is.na(qual_data_treated[[var]])])
+  mode_category <- names(freq_table)[which.max(freq_table)]
+  mode_count <- as.integer(max(freq_table))
+  
+  # Record statistics
+  blank_report <- rbind(blank_report, data.frame(
+    Variable = var,
+    Blank_Count = blank_count,
+    Blank_Percentage = blank_pct,
+    Mode_Category = mode_category,
+    Mode_Count = mode_count,
+    stringsAsFactors = FALSE
+  ))
+}
+```
+
+```{r blank-report, echo=FALSE}
+blank_report[1:10, ]
+blank_report[11:13, ]
+```
+
+### Blank Value Imputation
+
+```{r blank-imputation}
+# Apply mode imputation to replace blank values
+for (var in names(qual_data_treated)) {
+  # Get the mode for this variable
+  mode_val <- blank_report$Mode_Category[blank_report$Variable == var]
+  
+  # Replace blank values with mode
+  blank_indices <- which(qual_data_treated[[var]] == "")
+  if (length(blank_indices) > 0) {
+    qual_data_treated[[var]][blank_indices] <- mode_val
+  }
+}
+```
+
+### Post-Imputation Verification
+
+```{r total-blank-verification, results="hide"}
+# Verify no blanks remain
+post_imputation_blanks <- sapply(qual_data_treated, function(x) sum(x == "", na.rm = TRUE))
+total_blanks_remaining <- sum(post_imputation_blanks)
+```
+
+Blank values remaining: $`r total_blanks_remaining`$
+
+```{r blank-verification}
+# Create verification summary
+verification_summary <- data.frame(
+  Variable = names(qual_data_treated),
+  Blanks_Before = blank_report$Blank_Count,
+  Blanks_After = post_imputation_blanks,
+  Status = ifelse(post_imputation_blanks == 0, "✓ Complete", "✗ Incomplete"),
+  stringsAsFactors = FALSE
+)
+```
+
+```{r blank-verification-table, echo=FALSE}
+verification_summary[1:10, ]
+verification_summary[11:13, ]
+```
+
+## Quality Assurance
+
+### Distribution Comparison: Before vs. After Imputation
+
+```{r qual-distribution-comparison, fig.width=12, fig.height=10, fig.cap="Figure 10: Category distributions before and after blank value imputation"}
+# Prepare data for visualization
+before_imputation <- qual_data %>%
+  mutate(Stage = "Before Imputation") %>%
+  pivot_longer(cols = -Stage, names_to = "Variable", values_to = "Level") %>%
+  filter(!is.na(Level) & Level != "") %>%
+  group_by(Stage, Variable, Level) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  group_by(Stage, Variable) %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2))
+
+after_imputation <- qual_data_treated %>%
+  mutate(Stage = "After Imputation") %>%
+  pivot_longer(cols = -Stage, names_to = "Variable", values_to = "Level") %>%
+  filter(!is.na(Level) & Level != "") %>%
+  group_by(Stage, Variable, Level) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  group_by(Stage, Variable) %>%
+  mutate(Percentage = round(Count / sum(Count) * 100, 2))
+
+combined_qual <- rbind(before_imputation, after_imputation)
+combined_qual$Stage <- factor(combined_qual$Stage, levels = c("Before Imputation", "After Imputation"))
+
+# Create comparison plot
+ggplot(combined_qual, aes(x = Level, y = Count, fill = Stage)) +
+  geom_col(position = "dodge", alpha = 0.8) +
+  facet_wrap(~ Variable, scales = "free", ncol = 3) +
+  scale_fill_manual(values = c("Before Imputation" = "#ffcccb", "After Imputation" = "#90EE90")) +
+  labs(
+    title = "Effect of Blank Value Imputation on Category Distributions",
+    subtitle = "Mode imputation increases counts of most frequent categories",
+    x = "Category",
+    y = "Count"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    strip.text = element_text(face = "bold", size = 10),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
+    panel.grid.major.y = element_line(color = "#e0e0e0", size = 0.3),
+    panel.grid.minor.y = element_blank()
+  )
+```
+
+Interpretation:
+
+- Mode imputation successfully eliminates all blank values while preserving the natural distribution of categories.
+- Variables with higher blank counts (Teacher_Quality, Parental_Education_Level, Distance_from_Home) show visible increases in their mode categories after imputation.
+- Variables with minimal blanks ($<0.05\%$) show negligible distributional change.
+
+## Summary
+
+```{r qual-treatment-summary, results="hide"}
+total_blanks_treated <- sum(blank_report$Blank_Count)
+vars_with_blanks <- sum(blank_report$Blank_Count > 0)
+max_blank_pct <- max(blank_report$Blank_Percentage)
+```
+
+Qualitative Variable Treatment Summary:
+
+- Total blank values treated: $`r total_blanks_treated`$
+- Variables affected: $`r vars_with_blanks`$ out of $13$
+- Maximum blank percentage: $`r max_blank_pct` \%$ (Parental_Education_Level)
+- Imputation method: Mode imputation (most frequent category)
+- Post-treatment status: $100\%$ complete (zero blanks remaining)
+
+---
+
+# Normality Test
+
+## Overview
+
+This section evaluates the normality assumption for all quantitative variables using a comprehensive multi-method approach. Normality assessment is critical because many parametric statistical tests (e.g., t-tests, ANOVA, linear regression with OLS) assume that variables or residuals follow a normal distribution. Violations of this assumption can lead to incorrect inference, inflated Type I error rates, or reduced statistical power.
+
+We employ three complementary diagnostic tools to assess normality:
+
+1. Anderson-Darling Test: A formal statistical hypothesis test that provides quantitative evidence for or against normality
+2. Q-Q Plots (Quantile-Quantile Plots): Visual assessment comparing empirical quantiles to theoretical normal quantiles
+3. Histograms with Normal Overlay: Distribution shape visualization with superimposed theoretical normal curve
+4. Boxplots: Symmetry and outlier pattern inspection
+
+This multi-method approach is considered best practice because:
+
+- Statistical tests alone can be overly sensitive in large samples (detecting trivial departures)
+- Visual inspection alone can be subjective and miss subtle violations
+- Combined evidence provides robust diagnostic conclusions
+
+All normality assessments are performed on the standardized (Z-score transformed) data from Section 7.5, ensuring fair comparison across variables and alignment with regression assumptions.
+
+## Anderson-Darling Normality Test
+
+### Methodological Background
+
+The Anderson-Darling (AD) test is a goodness-of-fit test that evaluates whether a sample comes from a specified distribution, in this case, the normal distribution. It is preferred over other normality tests (e.g., Shapiro-Wilk, Kolmogorov-Smirnov) for several reasons:
+
+Mathematical Foundation
+
+The Anderson-Darling test statistic is:
+
+$$A^2 = -n - \sum_{i=1}^{n} \frac{2i - 1}{n} \left[ \ln F(X_i) + \ln(1 - F(X_{n+1-i})) \right]$$
+
+where:
+
+- $n$ = sample size
+- $X_i$ = ordered sample values
+- $F(X_i)$ = cumulative distribution function (CDF) of the standard normal distribution evaluated at the standardized $X_i$
+
+Advantages of Anderson-Darling Test
+
+1. Tail Sensitivity: Places more weight on observations in the tails of the distribution, making it particularly sensitive to departures from normality in extreme values, critical for regression diagnostics
+2. Power: Generally more powerful than Kolmogorov-Smirnov test for detecting deviations from normality
+3. Suitability for Moderate-Large Samples: Performs well across a range of sample sizes (our $n = 6607$ is large)
+4. Distribution-Free: Does not require parameter estimation from data
+
+Interpretation Framework
+
+- Null Hypothesis ($H_0$): The data follow a normal distribution
+- Alternative Hypothesis ($H_a$): The data do not follow a normal distribution
+
+Decision : 
+
+- $\alpha$ = significance level ($\alpha = 0.05$)
+- Rule:
+  - If $p$-value $< \alpha$ : Reject $H_0$ → Evidence of non-normality
+  - If $p$-value $\geq \alpha$: Fail to reject $H_0$ → Insufficient evidence against normality
+
+Important Caveat for Large Samples
+
+With large sample sizes ($n > 1000$), the AD test can detect statistically significant but practically trivial departures from normality due to high statistical power. Therefore, we adopt a dual criterion:
+
+1. Statistical significance ($p$-value)
+2. Visual inspection (Q-Q plots, histograms)
+
+Variables may be considered "sufficiently normal" for parametric analysis if they show only mild departures despite significant AD test results, provided visual diagnostics show acceptable fit.
+
+### Anderson-Darling Test Results
+
+```{r ad-test-quant}
+# Prepare data for normality testing (use capped, non-standardized data)
+# Note: We use quant_data_capped (not scaled) for interpretable visualizations
+normality_results_quant <- data.frame(
+  Variable = character(),
+  AD_Statistic = numeric(),
+  P_Value = character(),
+  Decision = character(),
+  Normality = character(),
+  Recommended_Tests = character(),
+  stringsAsFactors = FALSE
+)
+
+# Perform Anderson-Darling test for each quantitative predictor
+for (var in quant_vars) {
+  # Perform Anderson-Darling test
+  ad_test <- ad.test(quant_data_capped[[var]])
+
+  # Determine decision and interpretation
+  decision <- ifelse(ad_test$p.value < 0.05,
+                    "Reject H₀",
+                    "Fail to reject H₀")
+  
+  normal_flag <- ifelse(ad_test$p.value < 0.05, "No", "Yes")              
+
+  # Determine recommended tests and simple Normality flag
+  recommended_tests <- ifelse(ad_test$p.value < 0.05,
+                             "Non-parametric",
+                             "Parametric")
+
+  # Store results (ordered columns: Variable, AD_Statistic, P_Value, Decision, Normality, Recommended_Tests)
+  normality_results_quant <- rbind(normality_results_quant, data.frame(
+    Variable = var,
+    AD_Statistic = round(ad_test$statistic, 4),
+    P_Value = ifelse(ad_test$p.value < 0.001, "< 0.001", round(ad_test$p.value, 4)),
+    Decision = decision,
+    Normality = normal_flag,
+    Recommended_Tests = recommended_tests,
+    stringsAsFactors = FALSE
+  ))
+}
+```
+
+```{r ad-test-quant-display, echo=FALSE}
+normality_results_quant
+```
+
+### Normality Test for Target Variable (Exam_Score)
+
+```{r ad-test-target}
+# Test normality of Exam_Score (target variable)
+ad_test_target <- ad.test(quant_data_capped[[target_var]])
+
+target_normality <- data.frame(
+  Variable = target_var,
+  AD_Statistic = round(ad_test_target$statistic, 4),
+  P_Value = ifelse(ad_test_target$p.value < 0.001, "< 0.001",
+                   round(ad_test_target$p.value, 4)),
+  Decision = ifelse(ad_test_target$p.value < 0.05, "Reject H₀", "Fail to reject H₀"),
+  Interpretation = ifelse(ad_test_target$p.value < 0.05,
+                         "Data are NOT normally distributed",
+                         "Data are approximately normal"),
+  stringsAsFactors = FALSE
+)
+```
+
+```{r target-normality-display, echo=FALSE}
+target_normality
+```
+
+### Interpretation of Normality Results
+
+```{r normality-summary, results="hide"}
+n_normal <- sum(normality_results_quant$Decision == "Fail to reject H₀")
+n_non_normal <- sum(normality_results_quant$Decision == "Reject H₀")
+normal_vars <- normality_results_quant$Variable[normality_results_quant$Decision == "Fail to reject H₀"]
+non_normal_vars <- normality_results_quant$Variable[normality_results_quant$Decision == "Reject H₀"]
+```
+
+- Variables with approximately normal distributions: $`r n_normal`$ out of $6$
+- Variables with non-normal distributions: $`r n_non_normal`$ out of $6$
+- Target variable (Exam_Score): `r target_normality$Interpretation`
+
+## Visual Normality Diagnostics
+
+### Q-Q Plots for All Quantitative Predictors
+
+Q-Q (Quantile-Quantile) plots compare the distribution of each variable against a theoretical normal distribution. Points that fall along the diagonal line indicate normality, while systematic deviations suggest non-normality.
+
+```{r qq-plots-quant, fig.width=14, fig.height=10, fig.cap="Figure 11: Q-Q plots for quantitative predictors"}
+# Create Q-Q plots for all quantitative predictors
+qq_plots <- list()
+
+for (var in quant_vars) {
+  qq_plots[[var]] <- ggplot(quant_data_capped, aes(sample = .data[[var]])) +
+    stat_qq(color = "#2c3e50", alpha = 0.6, size = 2) +
+    stat_qq_line(color = "#E74C3C", linewidth = 1) +
+    labs(
+      title = var,
+      x = "Theoretical Quantiles",
+      y = "Sample Quantiles"
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold", size = 12),
+      panel.border = element_rect(color = "#e0e0e0", fill = NA, linewidth = 0.5)
+    )
+}
+
+# Arrange plots in grid
+do.call(grid.arrange, c(qq_plots, ncol = 3))
+```
+
+Interpretation:
+
+- Good fit to normal: Points closely follow the diagonal line throughout the distribution
+- Heavy tails: Points deviate from the line at the extremes (both ends)
+- Skewness: Systematic S-shaped or reverse S-shaped pattern
+- Outliers: Individual points far from the line
+
+### Histograms with Normal Curve Overlay
+
+Histograms show the empirical distribution of each variable with a theoretical normal curve overlay for visual comparison.
+
+```{r histograms-quant, fig.width=14, fig.height=10, fig.cap="Figure 12: Histograms with normal curve overlay for quantitative predictors"}
+# Create histograms with normal curve overlay
+hist_plots <- list()
+
+for (var in quant_vars) {
+  # Calculate mean and sd for normal curve
+  var_mean <- mean(quant_data_capped[[var]], na.rm = TRUE)
+  var_sd <- sd(quant_data_capped[[var]], na.rm = TRUE)
+
+  hist_plots[[var]] <- ggplot(quant_data_capped, aes(x = .data[[var]])) +
+    geom_histogram(aes(y = after_stat(density)),
+                   bins = 30,
+                   fill = "#3498db",
+                   color = "white",
+                   alpha = 0.7) +
+    stat_function(
+      fun = dnorm,
+      args = list(mean = var_mean, sd = var_sd),
+      color = "#E74C3C",
+      linewidth = 1.2
+    ) +
+    labs(
+      title = var,
+      x = "Value",
+      y = "Density"
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold", size = 12),
+      panel.border = element_rect(color = "#e0e0e0", fill = NA, linewidth = 0.5)
+    )
+}
+
+# Arrange plots in grid
+do.call(grid.arrange, c(hist_plots, ncol = 3))
+```
+
+Interpretation:
+
+- Blue bars: Empirical distribution of the data
+- Red curve: Theoretical normal distribution with same mean and standard deviation
+- Good fit: Histogram bars closely follow the shape of the normal curve
+- Deviations: Skewness, multiple modes, or heavy tails indicate non-normality
+
+### Q-Q Plot and Histogram for Target Variable (Exam_Score)
+
+```{r target-normality-viz, fig.width=12, fig.height=5, fig.cap="Figure 13: Normality assessment for Exam_Score (target variable)"}
+# Calculate mean and sd for Exam_Score
+exam_mean <- mean(quant_data_capped[[target_var]], na.rm = TRUE)
+exam_sd <- sd(quant_data_capped[[target_var]], na.rm = TRUE)
+
+# Q-Q plot for Exam_Score
+qq_exam <- ggplot(quant_data_capped, aes(sample = .data[[target_var]])) +
+  stat_qq(color = "#2c3e50", alpha = 0.6, size = 2) +
+  stat_qq_line(color = "#E74C3C", linewidth = 1) +
+  labs(
+    title = "Q-Q Plot: Exam_Score",
+    x = "Theoretical Quantiles",
+    y = "Sample Quantiles"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    panel.border = element_rect(color = "#e0e0e0", fill = NA, linewidth = 0.5)
+  )
+
+# Histogram for Exam_Score
+hist_exam <- ggplot(quant_data_capped, aes(x = .data[[target_var]])) +
+  geom_histogram(aes(y = after_stat(density)),
+                 bins = 30,
+                 fill = "#3498db",
+                 color = "white",
+                 alpha = 0.7) +
+  stat_function(
+    fun = dnorm,
+    args = list(mean = exam_mean, sd = exam_sd),
+    color = "#E74C3C",
+    linewidth = 1.2
+  ) +
+  labs(
+    title = "Histogram: Exam_Score",
+    x = "Exam Score",
+    y = "Density"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    panel.border = element_rect(color = "#e0e0e0", fill = NA, linewidth = 0.5)
+  )
+
+# Arrange side by side
+grid.arrange(qq_exam, hist_exam, ncol = 2)
+```
+
+Interpretation:
+
+- `r if(ad_test_target$p.value < 0.05) "The Q‑Q plot shows systematic deviations from the theoretical line, most notably in the tails, indicating departures from normality (skewness and/or heavy tails)." else "The Q‑Q plot closely follows the theoretical line across most quantiles, indicating approximate normality with no pronounced tail deviations."`
+- `r if(ad_test_target$p.value < 0.05) "The empirical histogram departs from the overlaid normal curve (red), displaying noticeable skewness or peakedness inconsistent with a Gaussian shape." else "The empirical histogram closely matches the overlaid normal curve: largely symmetric, unimodal, and lacking extreme kurtosis."`
+
+## Statistical Tests for Quantitative Predictors
+
+### Correlation Analysis
+
+We apply correlation analysis to examine the linear relationship between each quantitative predictor and Exam_Score. Based on normality test results:
+
+- Pearson correlation for normally distributed variables (parametric)
+- Spearman correlation for non-normally distributed variables (non-parametric)
+
+```{r correlation-analysis}
+# Initialize correlation results dataframe
+correlation_results <- data.frame(
+  Variable = character(),
+  Correlation_Type = character(),
+  Correlation_Coefficient = numeric(),
+  P_Value = character(),
+  Significance = character(),
+  Effect_Size = character(),
+  Interpretation = character(),
+  stringsAsFactors = FALSE
+)
+
+# Perform correlation tests for each predictor
+for (var in quant_vars) {
+  # Determine which correlation test to use based on normality
+  is_normal <- normality_results_quant$Decision[normality_results_quant$Variable == var] == "Fail to reject H₀"
+  target_normal <- target_normality$Decision == "Fail to reject H₀"
+
+  # Use Pearson if both are normal, otherwise Spearman
+  if (is_normal && target_normal) {
+    cor_test <- cor.test(quant_data_capped[[var]],
+                         quant_data_capped[[target_var]],
+                         method = "pearson")
+    cor_type <- "Pearson"
+  } else {
+    cor_test <- cor.test(quant_data_capped[[var]],
+                         quant_data_capped[[target_var]],
+                         method = "spearman",
+                         exact = FALSE)
+    cor_type <- "Spearman"
+  }
+
+  # Extract correlation coefficient and p-value
+  cor_coef <- cor_test$estimate
+  p_val <- cor_test$p.value
+
+  # Determine significance
+  if (p_val < 0.001) {
+    significance <- "*"
+    p_display <- "< 0.001"
+  } else if (p_val < 0.01) {
+    significance <- ""
+    p_display <- round(p_val, 4)
+  } else if (p_val < 0.05) {
+    significance <- "*"
+    p_display <- round(p_val, 4)
+  } else {
+    significance <- "ns"
+    p_display <- round(p_val, 4)
+  }
+
+  # Interpret effect size (Cohen's guidelines for correlation)
+  if (abs(cor_coef) < 0.1) {
+    effect_size <- "Negligible"
+  } else if (abs(cor_coef) < 0.3) {
+    effect_size <- "Small"
+  } else if (abs(cor_coef) < 0.5) {
+    effect_size <- "Medium"
+  } else {
+    effect_size <- "Large"
+  }
+
+  # Interpretation
+  direction <- ifelse(cor_coef > 0, "positive", "negative")
+  strength <- tolower(effect_size)
+  interpretation <- paste0(
+    "There is a ", strength, " ", direction,
+    " relationship between ", var, " and Exam_Score"
+  )
+
+  # Store results
+  correlation_results <- rbind(correlation_results, data.frame(
+    Variable = var,
+    Correlation_Type = cor_type,
+    Correlation_Coefficient = round(cor_coef, 4),
+    P_Value = p_display,
+    Significance = significance,
+    Effect_Size = effect_size,
+    Interpretation = interpretation,
+    stringsAsFactors = FALSE
+  ))
+}
+```
+
+```{r correlation-results-display, echo=FALSE}
+# Prepare two separate tables for display
+statistical_results <- correlation_results[, c(
+  "Variable",
+  "Correlation_Type",
+  "Correlation_Coefficient",
+  "P_Value",
+  "Significance",
+  "Effect_Size"
+)]
+
+interpretation_results <- correlation_results[, c("Interpretation"), drop = FALSE]
+
+# Display Table 1: Statistical Results
+statistical_results
+
+# Display Table 2: Interpretation
+interpretation_results
+```
+
+| Significance Code | P-Value Range |
+|---|---|
+| $*$ | $p < 0.001$ |
+| $$ | $p < 0.01$ |
+| $*$ | $p < 0.05$ |
+| $ns$ | not significant |
+
+| Effect Size | Correlation Range |
+|---|---|
+| Negligible | $|r| < 0.10$ |
+| Small | $0.10 \leq |r| < 0.30$ |
+| Medium | $0.30 \leq |r| < 0.50$ |
+| Large | $|r| \geq 0.50$ |
+
+### Correlation Matrix Visualization
+
+```{r correlation-matrix, fig.width=10, fig.height=8, fig.cap="Figure 14: Correlation matrix for quantitative variables"}
+# Create correlation matrix (use Spearman for robustness)
+cor_matrix <- cor(quant_data_capped[, c(quant_vars, target_var)],
+                  method = "spearman")
+
+# Visualize correlation matrix
+corrplot(cor_matrix,
+         method = "color",
+         type = "upper",
+         order = "hclust",
+         addCoef.col = "black",
+         tl.col = "black",
+         tl.srt = 45,
+         number.cex = 0.8,
+         col = colorRampPalette(c("#E74C3C", "white", "#3498db"))(200),
+         title = "Correlation Matrix: Quantitative Predictors and Exam Score",
+         mar = c(0, 0, 2, 0))
+```
+
+Interpretation:
+
+- Blue colors: Positive correlations
+- Red colors: Negative correlations
+- Color intensity: Strength of correlation
+- Numbers show exact correlation coefficients
+
+## Individual Predictor Analysis
+
+### Hours_Studied
+
+#### Statistical Summary
+
+```{r hours-studied-summary}
+# Summary statistics
+hours_summary <- data.frame(
+  Statistic = c("Mean", "Median", "SD", "Min", "Max", "IQR"),
+  Value = c(
+    round(mean(quant_data_capped$Hours_Studied), 2),
+    round(median(quant_data_capped$Hours_Studied), 2),
+    round(sd(quant_data_capped$Hours_Studied), 2),
+    round(min(quant_data_capped$Hours_Studied), 2),
+    round(max(quant_data_capped$Hours_Studied), 2),
+    round(IQR(quant_data_capped$Hours_Studied), 2)
+  )
+)
+```
+
+```{r hours-studied-summary-display, echo=FALSE}
+hours_summary
+```
+
+#### Relationship with Exam_Score
+
+```{r hours-studied-analysis, fig.width=12, fig.height=5, fig.cap="Figure 15: Hours_Studied vs Exam_Score"}
+# Extract correlation results for Hours_Studied
+hours_cor <- correlation_results[correlation_results$Variable == "Hours_Studied", ]
+
+# Create scatter plot with regression line
+scatter_hours <- ggplot(quant_data_capped, aes(x = Hours_Studied, y = Exam_Score)) +
+  geom_point(alpha = 0.4, color = "#2c3e50", size = 2) +
+  geom_smooth(method = "lm", color = "#E74C3C", fill = "#E74C3C", alpha = 0.2) +
+  labs(
+    title = "Hours Studied vs Exam Score",
+    subtitle = paste0(hours_cor$Correlation_Type, " r = ", hours_cor$Correlation_Coefficient,
+                     ", p ", hours_cor$P_Value, " ", hours_cor$Significance),
+    x = "Hours Studied per Week",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 11)
+  )
+
+# Create boxplot by quartiles
+quant_data_capped$Hours_Quartile <- cut(quant_data_capped$Hours_Studied,
+                                         breaks = quantile(quant_data_capped$Hours_Studied,
+                                                          probs = c(0, 0.25, 0.5, 0.75, 1)),
+                                         labels = c("Q1 (Low)", "Q2", "Q3", "Q4 (High)"),
+                                         include.lowest = TRUE)
+
+box_hours <- ggplot(quant_data_capped, aes(x = Hours_Quartile, y = Exam_Score, fill = Hours_Quartile)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_brewer(palette = "Blues") +
+  labs(
+    title = "Exam Score by Study Hours Quartile",
+    x = "Study Hours Quartile",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    legend.position = "none"
+  )
+
+grid.arrange(scatter_hours, box_hours, ncol = 2)
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+- Correlation: `r hours_cor$Correlation_Type` correlation coefficient = $`r hours_cor$Correlation_Coefficient`$ (p $`r hours_cor$P_Value`$)
+- Effect Size: `r hours_cor$Effect_Size`
+- Significance: `r ifelse(hours_cor$Significance == "ns", "Not statistically significant", "Statistically significant")`
+
+Practical Implications:
+
+`r hours_cor$Interpretation`.
+
+```{r hours-interpretation, results="hide"}
+hours_cor_val <- as.numeric(hours_cor$Correlation_Coefficient)
+```
+
+`r if(hours_cor_val > 0.3) {
+  "This moderate to strong positive relationship suggests that increased study time is associated with better exam performance. Students who dedicate more hours to studying tend to achieve higher scores, indicating that study effort is an important predictor of academic success."
+} else if(hours_cor_val > 0.1) {
+  "This weak positive relationship suggests that while study hours show some association with exam performance, the relationship is modest. Other factors may play more substantial roles in determining exam scores."
+} else {
+  "The negligible correlation suggests that study hours alone are not a strong predictor of exam performance. Quality of study, learning strategies, and other factors may be more important than quantity of time spent."
+}`
+
+### Attendance
+
+#### Statistical Summary
+
+```{r attendance-summary}
+# Summary statistics
+attendance_summary <- data.frame(
+  Statistic = c("Mean", "Median", "SD", "Min", "Max", "IQR"),
+  Value = c(
+    round(mean(quant_data_capped$Attendance), 2),
+    round(median(quant_data_capped$Attendance), 2),
+    round(sd(quant_data_capped$Attendance), 2),
+    round(min(quant_data_capped$Attendance), 2),
+    round(max(quant_data_capped$Attendance), 2),
+    round(IQR(quant_data_capped$Attendance), 2)
+  )
+)
+attendance_summary
+```
+
+#### Relationship with Exam_Score
+
+```{r attendance-analysis, fig.width=12, fig.height=5, fig.cap="Figure 16: Attendance vs Exam_Score"}
+# Extract correlation results
+attendance_cor <- correlation_results[correlation_results$Variable == "Attendance", ]
+
+# Create scatter plot
+scatter_attendance <- ggplot(quant_data_capped, aes(x = Attendance, y = Exam_Score)) +
+  geom_point(alpha = 0.4, color = "#2c3e50", size = 2) +
+  geom_smooth(method = "lm", color = "#E74C3C", fill = "#E74C3C", alpha = 0.2) +
+  labs(
+    title = "Attendance vs Exam Score",
+    subtitle = paste0(attendance_cor$Correlation_Type, " r = ", attendance_cor$Correlation_Coefficient,
+                     ", p ", attendance_cor$P_Value, " ", attendance_cor$Significance),
+    x = "Attendance (%)",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 11)
+  )
+
+# Create boxplot by attendance categories
+quant_data_capped$Attendance_Category <- cut(quant_data_capped$Attendance,
+                                              breaks = c(0, 70, 85, 100),
+                                              labels = c("Low (<70%)", "Medium (70-85%)", "High (>85%)"),
+                                              include.lowest = TRUE)
+
+box_attendance <- 
+  ggplot(quant_data_capped, aes(x = Attendance_Category, y = Exam_Score, fill = Attendance_Category)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_manual(values = c("#E74C3C", "#F39C12", "#27AE60")) +
+  labs(
+    title = "Exam Score by Attendance Level",
+    x = "Attendance Category",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    legend.position = "none"
+  )
+
+grid.arrange(scatter_attendance, box_attendance, ncol = 2)
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Correlation: `r attendance_cor$Correlation_Type` correlation coefficient = $`r attendance_cor$Correlation_Coefficient`$ (p $`r attendance_cor$P_Value`$)
+- Effect Size: `r attendance_cor$Effect_Size`
+- Significance: `r ifelse(attendance_cor$Significance == "ns", "Not statistically significant", "Statistically significant")`
+
+Practical Implications:
+
+`r attendance_cor$Interpretation`.
+
+```{r attendance-interpretation, results="hide"}
+attendance_cor_val <- as.numeric(attendance_cor$Correlation_Coefficient)
+```
+
+`r if(attendance_cor_val > 0.3) {
+  "This moderate to strong positive relationship indicates that class attendance is an important factor in academic performance. Students with higher attendance rates tend to achieve better exam scores, suggesting that regular class participation provides valuable learning opportunities that contribute to exam success."
+} else if(attendance_cor_val > 0.1) {
+  "This weak positive relationship suggests that attendance has some association with exam performance, though the effect is modest. While attending class is beneficial, other factors may be equally or more important for exam success."
+} else {
+  "The negligible correlation suggests that attendance alone is not a strong predictor of exam performance. This could indicate that the quality of engagement during class, rather than mere presence, is what matters for learning outcomes."
+}`
+
+### Sleep_Hours
+
+#### Statistical Summary
+
+```{r sleep-summary}
+# Summary statistics
+sleep_summary <- data.frame(
+  Statistic = c("Mean", "Median", "SD", "Min", "Max", "IQR"),
+  Value = c(
+    round(mean(quant_data_capped$Sleep_Hours), 2),
+    round(median(quant_data_capped$Sleep_Hours), 2),
+    round(sd(quant_data_capped$Sleep_Hours), 2),
+    round(min(quant_data_capped$Sleep_Hours), 2),
+    round(max(quant_data_capped$Sleep_Hours), 2),
+    round(IQR(quant_data_capped$Sleep_Hours), 2)
+  )
+)
+sleep_summary
+```
+
+#### Relationship with Exam_Score
+
+```{r sleep-analysis, fig.width=12, fig.height=5, fig.cap="Figure 17: Sleep_Hours vs Exam_Score"}
+# Extract correlation results
+sleep_cor <- correlation_results[correlation_results$Variable == "Sleep_Hours", ]
+
+# Create scatter plot
+scatter_sleep <- ggplot(quant_data_capped, aes(x = Sleep_Hours, y = Exam_Score)) +
+  geom_point(alpha = 0.4, color = "#2c3e50", size = 2) +
+  geom_smooth(method = "lm", color = "#E74C3C", fill = "#E74C3C", alpha = 0.2) +
+  labs(
+    title = "Sleep Hours vs Exam Score",
+    subtitle = paste0(sleep_cor$Correlation_Type, " r = ", sleep_cor$Correlation_Coefficient,
+                     ", p ", sleep_cor$P_Value, " ", sleep_cor$Significance),
+    x = "Average Sleep Hours per Night",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 11)
+  )
+
+# Create boxplot by sleep categories
+quant_data_capped$Sleep_Category <- cut(quant_data_capped$Sleep_Hours,
+                                         breaks = c(0, 6, 8, 24),
+                                         labels = c("Low (<6h)", "Adequate (6-8h)", "High (>8h)"),
+                                         include.lowest = TRUE)
+
+box_sleep <- ggplot(quant_data_capped, aes(x = Sleep_Category, y = Exam_Score, fill = Sleep_Category)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_manual(values = c("#E74C3C", "#27AE60", "#3498db")) +
+  labs(
+    title = "Exam Score by Sleep Duration",
+    x = "Sleep Category",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    legend.position = "none"
+  )
+
+grid.arrange(scatter_sleep, box_sleep, ncol = 2)
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Correlation: `r sleep_cor$Correlation_Type` correlation coefficient = $`r sleep_cor$Correlation_Coefficient`$ (p $`r sleep_cor$P_Value`$)
+- Effect Size: `r sleep_cor$Effect_Size`
+- Significance: `r ifelse(sleep_cor$Significance == "ns", "Not statistically significant", "Statistically significant")`
+
+Practical Implications:
+
+`r sleep_cor$Interpretation`.
+
+```{r sleep-interpretation, results="hide"}
+sleep_cor_val <- as.numeric(sleep_cor$Correlation_Coefficient)
+```
+
+`r if(abs(sleep_cor_val) > 0.3) {
+  paste0("This ", ifelse(sleep_cor_val > 0, "positive", "negative"), " relationship of moderate to strong magnitude suggests that sleep duration plays an important role in academic performance. ", ifelse(sleep_cor_val > 0, "Students who get more sleep tend to perform better on exams, likely due to improved cognitive function, memory consolidation, and overall well-being.", "Interestingly, more sleep is associated with lower exam scores, which may indicate that excessive sleep could be a marker of other issues affecting performance, or that high-performing students sacrifice some sleep for study."))
+} else if(abs(sleep_cor_val) > 0.1) {
+  "This weak relationship suggests that sleep hours have some association with exam performance, though the effect is modest. While adequate sleep is important for health and cognitive function, its direct impact on exam scores may be mediated by other factors."
+} else {
+  "The negligible correlation suggests that sleep hours alone are not a strong predictor of exam performance in this sample. This could indicate that sleep quality, rather than quantity, or other factors are more important for academic success."
+}`
+
+### Previous_Scores
+
+#### Statistical Summary
+
+```{r previous-summary}
+# Summary statistics
+previous_summary <- data.frame(
+  Statistic = c("Mean", "Median", "SD", "Min", "Max", "IQR"),
+  Value = c(
+    round(mean(quant_data_capped$Previous_Scores), 2),
+    round(median(quant_data_capped$Previous_Scores), 2),
+    round(sd(quant_data_capped$Previous_Scores), 2),
+    round(min(quant_data_capped$Previous_Scores), 2),
+    round(max(quant_data_capped$Previous_Scores), 2),
+    round(IQR(quant_data_capped$Previous_Scores), 2)
+  )
+)
+```
+
+```{r previous-summary-display, echo=FALSE}
+previous_summary
+```
+
+#### Relationship with Exam_Score
+
+```{r previous-analysis, fig.width=12, fig.height=5, fig.cap="Figure 18: Previous_Scores vs Exam_Score"}
+# Extract correlation results
+previous_cor <- correlation_results[correlation_results$Variable == "Previous_Scores", ]
+
+# Create scatter plot
+scatter_previous <- ggplot(quant_data_capped, aes(x = Previous_Scores, y = Exam_Score)) +
+  geom_point(alpha = 0.4, color = "#2c3e50", size = 2) +
+  geom_smooth(method = "lm", color = "#E74C3C", fill = "#E74C3C", alpha = 0.2) +
+  labs(
+    title = "Previous Scores vs Exam Score",
+    subtitle = paste0(previous_cor$Correlation_Type, " r = ", previous_cor$Correlation_Coefficient,
+                     ", p ", previous_cor$P_Value, " ", previous_cor$Significance),
+    x = "Previous Academic Scores",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 11)
+  )
+
+# Create boxplot by performance categories
+quant_data_capped$Previous_Category <- cut(quant_data_capped$Previous_Scores,
+                                            breaks = c(0, 60, 80, 100),
+                                            labels = c("Low (<60)", "Medium (60-80)", "High (>80)"),
+                                            include.lowest = TRUE)
+
+box_previous <- ggplot(quant_data_capped, aes(x = Previous_Category, y = Exam_Score, fill = Previous_Category)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_manual(values = c("#E74C3C", "#F39C12", "#27AE60")) +
+  labs(
+    title = "Exam Score by Previous Performance",
+    x = "Previous Score Category",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    legend.position = "none"
+  )
+
+grid.arrange(scatter_previous, box_previous, ncol = 2)
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Correlation: `r previous_cor$Correlation_Type` correlation coefficient = $`r previous_cor$Correlation_Coefficient`$ (p $`r previous_cor$P_Value`$)
+- Effect Size: `r previous_cor$Effect_Size`
+- Significance: `r ifelse(previous_cor$Significance == "ns", "Not statistically significant", "Statistically significant")`
+
+Practical Implications:
+
+`r previous_cor$Interpretation`.
+
+```{r previous-interpretation, results="hide"}
+previous_cor_val <- as.numeric(previous_cor$Correlation_Coefficient)
+```
+
+`r if(previous_cor_val > 0.5) {
+  "This strong positive relationship indicates that previous academic performance is one of the most powerful predictors of current exam scores. Students with higher previous scores tend to achieve higher current exam scores, suggesting that academic success is cumulative and that foundational knowledge and skills are critical for continued achievement."
+} else if(previous_cor_val > 0.3) {
+  "This moderate positive relationship suggests that previous academic performance is an important predictor of current exam scores. While past performance provides a foundation for future success, there is still substantial variability, indicating that students can improve or decline based on other factors."
+} else if(previous_cor_val > 0.1) {
+  "This weak positive relationship suggests that while previous scores have some predictive value, the association is modest. This could indicate that current exam performance is influenced more by recent efforts and circumstances than by historical academic achievement."
+} else {
+  "The negligible correlation is surprising and suggests that previous academic performance is not a strong predictor of current exam scores in this sample. This could indicate significant changes in curriculum, teaching methods, or student circumstances that disrupt the typical continuity of academic performance."
+}`
+
+### Tutoring_Sessions
+
+#### Statistical Summary
+
+```{r tutoring-summary}
+# Summary statistics
+tutoring_summary <- data.frame(
+  Statistic = c("Mean", "Median", "SD", "Min", "Max", "IQR"),
+  Value = c(
+    round(mean(quant_data_capped$Tutoring_Sessions), 2),
+    round(median(quant_data_capped$Tutoring_Sessions), 2),
+    round(sd(quant_data_capped$Tutoring_Sessions), 2),
+    round(min(quant_data_capped$Tutoring_Sessions), 2),
+    round(max(quant_data_capped$Tutoring_Sessions), 2),
+    round(IQR(quant_data_capped$Tutoring_Sessions), 2)
+  )
+)
+```
+
+```{r tutoring-summary-display, echo=FALSE}
+tutoring_summary
+```
+
+#### Relationship with Exam_Score
+
+```{r tutoring-analysis, fig.width=12, fig.height=5, fig.cap="Figure 19: Tutoring_Sessions vs Exam_Score"}
+# Extract correlation results
+tutoring_cor <- correlation_results[correlation_results$Variable == "Tutoring_Sessions", ]
+
+# Create scatter plot with jitter (since it's discrete)
+scatter_tutoring <- ggplot(quant_data_capped, aes(x = Tutoring_Sessions, y = Exam_Score)) +
+  geom_jitter(alpha = 0.4, color = "#2c3e50", size = 2, width = 0.2) +
+  geom_smooth(method = "lm", color = "#E74C3C", fill = "#E74C3C", alpha = 0.2) +
+  labs(
+    title = "Tutoring Sessions vs Exam Score",
+    subtitle = paste0(tutoring_cor$Correlation_Type, " r = ", tutoring_cor$Correlation_Coefficient,
+                     ", p ", tutoring_cor$P_Value, " ", tutoring_cor$Significance),
+    x = "Number of Tutoring Sessions",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 11)
+  )
+
+# Create boxplot by tutoring categories
+quant_data_capped$Tutoring_Category <- cut(quant_data_capped$Tutoring_Sessions,
+                                            breaks = c(-1, 0, 2, 10),
+                                            labels = c("None (0)", "Low (1-2)", "High (3+)"),
+                                            include.lowest = TRUE)
+
+box_tutoring <- ggplot(quant_data_capped, aes(x = Tutoring_Category, y = Exam_Score, fill = Tutoring_Category)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_manual(values = c("#E74C3C", "#F39C12", "#27AE60")) +
+  labs(
+    title = "Exam Score by Tutoring Engagement",
+    x = "Tutoring Category",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    legend.position = "none"
+  )
+
+grid.arrange(scatter_tutoring, box_tutoring, ncol = 2)
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Correlation: `r tutoring_cor$Correlation_Type` correlation coefficient = $`r tutoring_cor$Correlation_Coefficient`$ (p $`r tutoring_cor$P_Value`$)
+- Effect Size: `r tutoring_cor$Effect_Size`
+- Significance: `r ifelse(tutoring_cor$Significance == "ns", "Not statistically significant", "Statistically significant")`
+
+Practical Implications:
+
+`r tutoring_cor$Interpretation`.
+
+```{r tutoring-interpretation, results="hide"}
+tutoring_cor_val <- as.numeric(tutoring_cor$Correlation_Coefficient)
+```
+
+`r if(tutoring_cor_val > 0.3) {
+  "This moderate to strong positive relationship suggests that tutoring sessions are an effective intervention for improving exam performance. Students who attend more tutoring sessions tend to achieve higher exam scores, indicating that additional academic support provides meaningful benefits."
+} else if(tutoring_cor_val > 0.1) {
+  "This weak positive relationship suggests that tutoring sessions have some beneficial effect on exam performance, though the impact is modest. The effectiveness of tutoring may depend on factors such as quality of instruction, student engagement, and timing of sessions."
+} else if(tutoring_cor_val < -0.1) {
+  "Interestingly, this negative relationship suggests that students attending more tutoring sessions tend to have lower exam scores. This likely reflects a selection effect: students who are struggling academically are more likely to seek tutoring, rather than tutoring causing lower performance. This highlights the importance of considering confounding variables in observational data."
+} else {
+  "The negligible correlation suggests that tutoring sessions alone are not a strong predictor of exam performance. This could indicate that the quality and relevance of tutoring, rather than quantity of sessions, is what matters for academic improvement."
+}`
+
+### Physical_Activity
+
+#### Statistical Summary
+
+```{r physical-summary}
+# Summary statistics
+physical_summary <- data.frame(
+  Statistic = c("Mean", "Median", "SD", "Min", "Max", "IQR"),
+  Value = c(
+    round(mean(quant_data_capped$Physical_Activity), 2),
+    round(median(quant_data_capped$Physical_Activity), 2),
+    round(sd(quant_data_capped$Physical_Activity), 2),
+    round(min(quant_data_capped$Physical_Activity), 2),
+    round(max(quant_data_capped$Physical_Activity), 2),
+    round(IQR(quant_data_capped$Physical_Activity), 2)
+  )
+)
+```
+
+```{r physical-summary-display, echo=FALSE}
+physical_summary
+```
+
+#### Relationship with Exam_Score
+
+```{r physical-analysis, fig.width=12, fig.height=5, fig.cap="Figure 20: Physical_Activity vs Exam_Score"}
+# Extract correlation results
+physical_cor <- correlation_results[correlation_results$Variable == "Physical_Activity", ]
+
+# Create scatter plot
+scatter_physical <- ggplot(quant_data_capped, aes(x = Physical_Activity, y = Exam_Score)) +
+  geom_point(alpha = 0.4, color = "#2c3e50", size = 2) +
+  geom_smooth(method = "lm", color = "#E74C3C", fill = "#E74C3C", alpha = 0.2) +
+  labs(
+    title = "Physical Activity vs Exam Score",
+    subtitle = paste0(physical_cor$Correlation_Type, " r = ", physical_cor$Correlation_Coefficient,
+                     ", p ", physical_cor$P_Value, " ", physical_cor$Significance),
+    x = "Physical Activity (hours per week)",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 11)
+  )
+
+# Create boxplot by activity categories
+quant_data_capped$Physical_Category <- cut(quant_data_capped$Physical_Activity,
+                                            breaks = c(0, 2, 4, 20),
+                                            labels = c("Low (<2h)", "Medium (2-4h)", "High (>4h)"),
+                                            include.lowest = TRUE)
+
+box_physical <- ggplot(quant_data_capped, aes(x = Physical_Category, y = Exam_Score, fill = Physical_Category)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_manual(values = c("#E74C3C", "#F39C12", "#27AE60")) +
+  labs(
+    title = "Exam Score by Physical Activity Level",
+    x = "Physical Activity Category",
+    y = "Exam Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    legend.position = "none"
+  )
+
+grid.arrange(scatter_physical, box_physical, ncol = 2)
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Correlation: `r physical_cor$Correlation_Type` correlation coefficient = $`r physical_cor$Correlation_Coefficient`$ (p $`r physical_cor$P_Value`$)
+- Effect Size: `r physical_cor$Effect_Size`
+- Significance: `r ifelse(physical_cor$Significance == "ns", "Not statistically significant", "Statistically significant")`
+
+Practical Implications:
+
+`r physical_cor$Interpretation`.
+
+```{r physical-interpretation, results="hide"}
+physical_cor_val <- as.numeric(physical_cor$Correlation_Coefficient)
+```
+
+`r if(physical_cor_val > 0.3) {
+  "This moderate to strong positive relationship suggests that physical activity is beneficial for academic performance. Students who engage in more physical activity tend to achieve higher exam scores, possibly due to improved cognitive function, stress reduction, and overall well-being associated with regular exercise."
+} else if(physical_cor_val > 0.1) {
+  "This weak positive relationship suggests that physical activity has some association with exam performance, though the effect is modest. While exercise is important for health and may support cognitive function, its direct impact on exam scores appears limited in this sample."
+} else if(physical_cor_val < -0.1) {
+  "This negative relationship suggests that students who engage in more physical activity tend to have lower exam scores. This could indicate a time trade-off, where excessive time spent on physical activities reduces time available for studying, or it may reflect differences in student priorities and interests."
+} else {
+  "The negligible correlation suggests that physical activity alone is not a strong predictor of exam performance. While exercise is important for health, its relationship with academic achievement may be complex and mediated by other factors such as time management and overall lifestyle balance."
+}`
+
+## Summary of Quantitative Predictors Analysis
+
+### Key Findings
+```{r quant-key-findings-table, echo=FALSE, results='asis'}
+# Simple summary table for key quantitative predictors
+library(dplyr)
+library(knitr)
+library(kableExtra)
+
+if (exists("correlation_results") && nrow(correlation_results) > 0) {
+  top_quant <- correlation_results %>%
+    mutate(Correlation_Coefficient = as.numeric(as.character(Correlation_Coefficient))) %>%
+    arrange(desc(abs(Correlation_Coefficient))) %>%
+    slice_head(n = 6) %>%
+    select(Variable, Correlation_Coefficient, P_Value, Significance, Effect_Size)
+
+    top_quant
+} else {
+  cat("No correlation results available to summarize.\n")
+}
+```
+
+### Ranking by Importance
+
+```{r quant-ranking-viz, fig.width=10, fig.height=6, fig.cap="Figure 21: Quantitative predictors ranked by correlation strength"}
+# Create ranking visualization
+ggplot(correlation_results, aes(x = reorder(Variable, abs(Correlation_Coefficient)),
+                                 y = Correlation_Coefficient,
+                                 fill = Effect_Size)) +
+  geom_col(alpha = 0.8) +
+  geom_text(aes(label = paste0("r = ", Correlation_Coefficient, " ", Significance)),
+            hjust = ifelse(correlation_results$Correlation_Coefficient > 0, -0.1, 1.1),
+            size = 3.5) +
+  coord_flip() +
+  scale_fill_manual(values = c("Negligible" = "#95a5a6",
+                                "Small" = "#3498db",
+                                "Medium" = "#f39c12",
+                                "Large" = "#e74c3c")) +
+  labs(
+    title = "Quantitative Predictors Ranked by Correlation with Exam Score",
+    subtitle = "Correlation coefficients with significance levels",
+    x = "Predictor Variable",
+    y = "Correlation Coefficient",
+    fill = "Effect Size"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 11),
+    legend.position = "bottom"
+  )
+```
+
+Interpretation: 
+
+- The ranking shows which quantitative predictors have the strongest associations with exam performance, variables with larger absolute correlation coefficients (and warmer effect-size colors) are the most practically relevant. 
+- In this sample, the top-ranked predictors exhibit positive relationships with Exam_Score and therefore represent promising targets for interventions; predictors with negligible effect sizes contribute little on their own.
+
+### Conclusions
+
+Based on the comprehensive analysis of quantitative predictors:
+
+1. Strongest Predictors: The variables with the largest effect sizes ($|r| \geq 0.30$) are the most important quantitative predictors of exam performance.
+2. Moderate Predictors: Variables with medium effect sizes ($0.10 \leq |r| < 0.30$) show meaningful but modest associations with exam scores.
+3. Weak Predictors: Variables with small or negligible effect sizes ($|r| < 0.10$) have limited predictive value on their own.
+4. Statistical Significance: Most correlations are statistically significant ($p < 0.05$), indicating that the observed relationships are unlikely to be due to chance.
+5. Practical Implications: The findings suggest that improving student performance requires a multifaceted approach addressing the strongest predictors identified in this analysis.
+
+# Qualitative Predictors Analysis
+
+## Overview
+
+This phase examines the relationship between each qualitative (categorical) predictor and student exam performance. For each predictor, we:
+
+1. Test normality within each category/group using the Anderson-Darling test
+2. Create comprehensive visualizations (grouped histograms, box plots, violin plots)
+3. Apply appropriate statistical tests based on normality results (ANOVA vs. Kruskal-Wallis)
+4. Conduct post-hoc tests where appropriate for multiple comparisons
+5. Provide detailed interpretation of findings with practical implications
+
+The qualitative predictors analyzed are:
+
+- Parental_Involvement (Ordinal: Low, Medium, High)
+- Access_to_Resources (Ordinal: Low, Medium, High)
+- Extracurricular_Activities (Binary: Yes, No)
+- Motivation_Level (Ordinal: Low, Medium, High)
+- Internet_Access (Binary: Yes, No)
+- Family_Income (Ordinal: Low, Medium, High)
+- Teacher_Quality (Ordinal: Low, Medium, High)
+- School_Type (Nominal: Public, Private)
+- Peer_Influence (Ordinal: Negative, Neutral, Positive)
+- Learning_Disabilities (Binary: Yes, No)
+- Parental_Education_Level (Ordinal: High School, College, Postgraduate)
+- Distance_from_Home (Ordinal: Near, Moderate, Far)
+- Gender (Nominal: Male, Female)
+
+## Normality Testing by Groups
+
+### Methodology
+
+For each categorical predictor, we test whether Exam_Score is normally distributed within each category/group using the Anderson-Darling test. This determines whether parametric tests (ANOVA, t-test) or non-parametric alternatives (Kruskal-Wallis, Mann-Whitney U) are appropriate.
+
+Hypotheses (for each group):
+
+- $H_0$: Exam scores within this group follow a normal distribution
+- $H_1$: Exam scores within this group do not follow a normal distribution
+
+Decision Rule:
+
+- If all groups pass normality ($p \geq 0.05$): Use parametric tests (ANOVA/t-test)
+- If any group fails normality ($p < 0.05$): Use non-parametric tests (Kruskal-Wallis/Mann-Whitney U)
+
+### Anderson-Darling Test Results by Groups
+
+```{r ad-test-groups}
+# Initialize results dataframe
+normality_by_group <- data.frame(
+  Variable = character(),
+  Group = character(),
+  N = integer(),
+  AD_Statistic = numeric(),
+  P_Value = character(),
+  Normal = character(),
+  stringsAsFactors = FALSE
+)
+
+# Test normality for each categorical variable and its groups
+for (var in qual_vars) {
+  # Get unique categories (excluding empty strings)
+  categories <- unique(qual_data_treated[[var]])
+  categories <- categories[categories != "" & !is.na(categories)]
+
+  for (cat in categories) {
+    # Get exam scores for this category
+    scores <- quant_data_capped$Exam_Score[qual_data_treated[[var]] == cat]
+
+    # Only test if we have enough observations (n >= 7 for AD test)
+    if (length(scores) >= 7) {
+      ad_test <- ad.test(scores)
+
+      normality_by_group <- rbind(normality_by_group, data.frame(
+        Variable = var,
+        Group = cat,
+        N = length(scores),
+        AD_Statistic = round(ad_test$statistic, 4),
+        P_Value = ifelse(ad_test$p.value < 0.001, "< 0.001",
+                        round(ad_test$p.value, 4)),
+        Normal = ifelse(ad_test$p.value >= 0.05, "Yes", "No"),
+        stringsAsFactors = FALSE
+      ))
+    } else {
+      normality_by_group <- rbind(normality_by_group, data.frame(
+        Variable = var,
+        Group = cat,
+        N = length(scores),
+        AD_Statistic = NA,
+        P_Value = "N/A (n < 7)",
+        Normal = "N/A",
+        stringsAsFactors = FALSE
+      ))
+    }
+  }
+}
+```
+
+```{r ad-test-groups-setup, echo=FALSE, results='hide'}
+library(kableExtra)
+
+# Define preferred group ordering per variable to ensure consistent display
+group_order <- list(
+  Parental_Involvement = c("Low", "Medium", "High"),
+  Access_to_Resources = c("High", "Medium", "Low"),
+  Extracurricular_Activities = c("No", "Yes"),
+  Motivation_Level = c("Low", "Medium", "High"),
+  Internet_Access = c("Yes", "No"),
+  Family_Income = c("Low", "Medium", "High"),
+  Teacher_Quality = c("Low", "Medium", "High"),
+  School_Type = c("Public", "Private"),
+  Peer_Influence = c("Positive", "Negative", "Neutral"),
+  Learning_Disabilities = c("No", "Yes"),
+  Parental_Education_Level = c("High School", "College", "Postgraduate"),
+  Distance_from_Home = c("Near", "Moderate", "Far"),
+  Gender = c("Male", "Female")
+)
+```
+
+Anderson-Darling normality by group: Parental_Involvement
+
+```{r ad-Parental_Involvement, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Parental_Involvement")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Parental_Involvement"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Access_to_Resources
+
+```{r ad-Access_to_Resources, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Access_to_Resources")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Access_to_Resources"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Extracurricular_Activities
+
+```{r ad-Extracurricular_Activities, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Extracurricular_Activities")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Extracurricular_Activities"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Motivation_Level
+
+```{r ad-Motivation_Level, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Motivation_Level")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Motivation_Level"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Internet_Access
+
+```{r ad-Internet_Access, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Internet_Access")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Internet_Access"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Family_Income
+
+```{r ad-Family_Income, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Family_Income")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Family_Income"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Teacher_Quality
+
+```{r ad-Teacher_Quality, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Teacher_Quality")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Teacher_Quality"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: School_Type
+
+```{r ad-School_Type, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "School_Type")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["School_Type"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Peer_Influence
+
+```{r ad-Peer_Influence, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Peer_Influence")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Peer_Influence"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Learning_Disabilities
+
+```{r ad-Learning_Disabilities, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Learning_Disabilities")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Learning_Disabilities"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Parental_Education_Level
+
+```{r ad-Parental_Education_Level, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Parental_Education_Level")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Parental_Education_Level"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Distance_from_Home
+
+```{r ad-Distance_from_Home, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Distance_from_Home")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Distance_from_Home"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+Anderson-Darling normality by group: Gender
+
+```{r ad-Gender, echo=FALSE, results='asis'}
+tbl <- normality_by_group %>% filter(Variable == "Gender")
+if (nrow(tbl) > 0) {
+  levels_present <- intersect(group_order[["Gender"]], unique(tbl$Group))
+  tbl$Group <- factor(tbl$Group, levels = levels_present)
+  tbl <- tbl %>% arrange(Group)
+  tbl
+}
+```
+
+### Summary of Normality by Variable
+
+```{r normality-summary-qual}
+# Summarize normality results by variable
+normality_summary_qual <- normality_by_group %>%
+  filter(Normal != "N/A") %>%
+  group_by(Variable) %>%
+  summarise(
+    Total_Groups = n(),
+    Normal_Groups = sum(Normal == "Yes"),
+    Non_Normal_Groups = sum(Normal == "No"),
+    All_Normal = all(Normal == "Yes"),
+    Recommended_Test = ifelse(all(Normal == "Yes"),
+                             "Parametric (ANOVA/t-test)",
+                             "Non-parametric (Kruskal-Wallis/Mann-Whitney)"),
+    .groups = "drop"
+  )
+```
+
+```{r normality-summary-splits, echo=FALSE}
+library(dplyr)
+
+nsq <- normality_summary_qual
+ n <- nrow(nsq)
+ first_idx <- seq_len(min(10, n))
+ last_idx <- if (n > 10) seq(11, n) else integer(0)
+
+# First table: first 10 variables (Variable, Total_Groups, Normal_Groups, Non_Normal_Groups, All_Normal)
+table1_first10 <- nsq[first_idx, ] %>%
+  select(Variable, Total_Groups, Normal_Groups, Non_Normal_Groups, All_Normal)
+
+# Second table: Recommended_Test for first 10 variables
+table2_first10 <- nsq[first_idx, ] %>%
+  select(Variable, Recommended_Test)
+
+# Third table: remaining variables (Variable, Total_Groups, Normal_Groups, Non_Normal_Groups, All_Normal)
+table3_last <- if (length(last_idx) > 0) nsq[last_idx, ] %>%
+  select(Variable, Total_Groups, Normal_Groups, Non_Normal_Groups, All_Normal) else tibble()
+
+# Fourth table: Recommended_Test for remaining variables
+table4_last <- if (length(last_idx) > 0) nsq[last_idx, ] %>% select(Variable, Recommended_Test) else tibble()
+
+# Print the four tables
+table1_first10
+table2_first10
+table3_last
+table4_last
+```
+
+## Statistical Tests for Qualitative Predictors
+
+### Methodology
+
+Based on normality test results, we apply appropriate statistical tests:
+
+- For variables with 2 groups (binary):
+  - Parametric: Independent samples t-test
+  - Non-parametric: Mann-Whitney U test (Wilcoxon rank-sum test)
+
+- For variables with 3+ groups:
+  - Parametric: One-way ANOVA
+  - Non-parametric: Kruskal-Wallis test
+  - Post-hoc: Dunn's test with Bonferroni correction for pairwise comparisons
+
+### Comprehensive Statistical Test Results
+
+```{r qual-statistical-tests}
+# Initialize results dataframe
+qual_test_results <- data.frame(
+  Variable = character(),
+  N_Groups = integer(),
+  Test_Used = character(),
+  Test_Statistic = character(),
+  P_Value = character(),
+  Significance = character(),
+  Effect_Size = character(),
+  Effect_Size_Value = character(),
+  stringsAsFactors = FALSE
+)
+
+# Perform tests for each qualitative variable
+for (var in qual_vars) {
+  # Get unique categories
+  categories <- unique(qual_data_treated[[var]])
+  categories <- categories[categories != "" & !is.na(categories)]
+  n_groups <- length(categories)
+
+  # Determine if parametric test is appropriate
+  var_normality <- normality_summary_qual %>%
+    filter(Variable == var)
+
+  use_parametric <- ifelse(nrow(var_normality) > 0,
+                           var_normality$All_Normal[1],
+                           FALSE)
+
+  # Prepare data
+  test_data <- data.frame(
+    Group = qual_data_treated[[var]],
+    Score = quant_data_capped$Exam_Score
+  ) %>%
+    filter(Group != "" & !is.na(Group))
+
+  # Perform appropriate test based on number of groups
+  if (n_groups == 2) {
+    # Binary variable: t-test or Mann-Whitney U
+    if (use_parametric) {
+      test_result <- t.test(Score ~ Group, data = test_data)
+      test_name <- "Independent t-test"
+      test_stat <- paste0("t = ", round(test_result$statistic, 3))
+      p_val <- test_result$p.value
+
+      # Calculate Cohen's d for effect size
+      group1 <- test_data$Score[test_data$Group == categories[1]]
+      group2 <- test_data$Score[test_data$Group == categories[2]]
+      cohens_d <- (mean(group1) - mean(group2)) /
+                  sqrt(((length(group1)-1)*var(group1) + (length(group2)-1)*var(group2)) /
+                       (length(group1) + length(group2) - 2))
+      effect_size_val <- round(cohens_d, 3)
+
+      if (abs(cohens_d) < 0.2) {
+        effect_size <- "Negligible"
+      } else if (abs(cohens_d) < 0.5) {
+        effect_size <- "Small"
+      } else if (abs(cohens_d) < 0.8) {
+        effect_size <- "Medium"
+      } else {
+        effect_size <- "Large"
+      }
+    } else {
+      test_result <- wilcox.test(Score ~ Group, data = test_data)
+      test_name <- "Mann-Whitney U"
+      test_stat <- paste0("W = ", round(test_result$statistic, 3))
+      p_val <- test_result$p.value
+
+      # Calculate rank-biserial correlation for effect size
+      n1 <- sum(test_data$Group == categories[1])
+      n2 <- sum(test_data$Group == categories[2])
+      r_rb <- 1 - (2*test_result$statistic) / (n1 * n2)
+      effect_size_val <- round(r_rb, 3)
+
+      if (abs(r_rb) < 0.1) {
+        effect_size <- "Negligible"
+      } else if (abs(r_rb) < 0.3) {
+        effect_size <- "Small"
+      } else if (abs(r_rb) < 0.5) {
+        effect_size <- "Medium"
+      } else {
+        effect_size <- "Large"
+      }
+    }
+  } else {
+    # Multi-group variable: ANOVA or Kruskal-Wallis
+    if (use_parametric) {
+      test_result <- aov(Score ~ Group, data = test_data)
+      test_summary <- summary(test_result)
+      test_name <- "One-way ANOVA"
+      f_stat <- test_summary[[1]]$`F value`[1]
+      test_stat <- paste0("F = ", round(f_stat, 3))
+      p_val <- test_summary[[1]]$`Pr(>F)`[1]
+
+      # Calculate eta-squared for effect size
+      ss_between <- test_summary[[1]]$`Sum Sq`[1]
+      ss_total <- sum(test_summary[[1]]$`Sum Sq`)
+      eta_sq <- ss_between / ss_total
+      effect_size_val <- round(eta_sq, 3)
+
+      if (eta_sq < 0.01) {
+        effect_size <- "Negligible"
+      } else if (eta_sq < 0.06) {
+        effect_size <- "Small"
+      } else if (eta_sq < 0.14) {
+        effect_size <- "Medium"
+      } else {
+        effect_size <- "Large"
+      }
+    } else {
+      test_result <- kruskal.test(Score ~ Group, data = test_data)
+      test_name <- "Kruskal-Wallis"
+      test_stat <- paste0("H = ", round(test_result$statistic, 3))
+      p_val <- test_result$p.value
+
+      # Calculate epsilon-squared for effect size
+      n <- nrow(test_data)
+      k <- n_groups
+      epsilon_sq <- (test_result$statistic - k + 1) / (n - k)
+      effect_size_val <- round(epsilon_sq, 3)
+
+      if (epsilon_sq < 0.01) {
+        effect_size <- "Negligible"
+      } else if (epsilon_sq < 0.06) {
+        effect_size <- "Small"
+      } else if (epsilon_sq < 0.14) {
+        effect_size <- "Medium"
+      } else {
+        effect_size <- "Large"
+      }
+    }
+  }
+
+  # Determine significance
+  if (p_val < 0.001) {
+    significance <- "*"
+    p_display <- "< 0.001"
+  } else if (p_val < 0.01) {
+    significance <- ""
+    p_display <- round(p_val, 4)
+  } else if (p_val < 0.05) {
+    significance <- "*"
+    p_display <- round(p_val, 4)
+  } else {
+    significance <- "ns"
+    p_display <- round(p_val, 4)
+  }
+
+  # Store results
+  qual_test_results <- rbind(qual_test_results, data.frame(
+    Variable = var,
+    N_Groups = n_groups,
+    Test_Used = test_name,
+    Test_Statistic = test_stat,
+    P_Value = p_display,
+    Significance = significance,
+    Effect_Size = effect_size,
+    Effect_Size_Value = effect_size_val,
+    stringsAsFactors = FALSE
+  ))
+}
+```
+
+```{r qual-test-split, echo=FALSE}
+# Split `qual_test_results` into four tables:
+#  - table1_first / table2_first : first 10 rows (cols: Variable,N_Groups,Test_Used,Test_Statistic) and (P_Value,Significance,Effect_Size,Effect_Size_Value)
+#  - table3_last  / table4_last  : remaining rows (same column splits)
+library(dplyr)
+
+# Ensure Effect_Size_Value is numeric when possible
+if ("Effect_Size_Value" %in% names(qual_test_results)) {
+  qual_test_results <- qual_test_results %>%
+    mutate(Effect_Size_Value = as.numeric(as.character(Effect_Size_Value)))
+} else {
+  qual_test_results$Effect_Size_Value <- NA_real_
+}
+
+n <- nrow(qual_test_results)
+first_idx <- seq_len(min(10, n))
+last_idx <- if (n > 10) seq(11, n) else integer(0)
+
+# First 10
+table1_first <- qual_test_results[first_idx, ] %>%
+  select(Variable, N_Groups, Test_Used, Test_Statistic)
+
+table2_first <- qual_test_results[first_idx, ] %>%
+  transmute(P_Value = P_Value,
+            Significance = Significance,
+            Effect_Size = Effect_Size,
+            Effect_Size_Value = Effect_Size_Value)
+
+# Last (remaining)
+table3_last <- if (length(last_idx) > 0) {
+  qual_test_results[last_idx, ] %>%
+    select(Variable, N_Groups, Test_Used, Test_Statistic)
+} else {
+  tibble()
+}
+
+table4_last <- if (length(last_idx) > 0) {
+  qual_test_results[last_idx, ] %>%
+    transmute(P_Value = P_Value,
+              Significance = Significance,
+              Effect_Size = Effect_Size,
+              Effect_Size_Value = Effect_Size_Value)
+} else {
+  tibble()
+}
+
+# Print tables
+table1_first
+table2_first
+table3_last
+table4_last
+```
+
+| Significance Code | P-Value Range |
+|---|---|
+| $*$ | $p < 0.001$ |
+| $$ | $p < 0.01$ |
+| $*$ | $p < 0.05$ |
+| $ns$ | not significant |
+
+Effect size interpretation:
+
+| Effect Size | Cohen's d / Rank-biserial | $\eta^2$ / $\epsilon^2$ |
+|---|---|---|
+| Negligible | $< 0.2$ | $< 0.01$ |
+| Small | $0.2 - 0.5$ | $0.01 - 0.06$ |
+| Medium | $0.5 - 0.8$ | $0.06 - 0.14$ |
+| Large | $\geq 0.8$ | $\geq 0.14$ |
+
+## Comprehensive Visualizations for All Qualitative Predictors
+
+### Grouped Box Plots
+
+```{r qual-boxplots, fig.width=14, fig.height=12, fig.cap="Figure 22: Exam scores by categorical predictor groups"}
+# Create box plots for all qualitative variables
+box_plots_qual <- list()
+
+for (var in qual_vars) {
+  # Prepare data
+  plot_data <- data.frame(
+    Group = qual_data_treated[[var]],
+    Score = quant_data_capped$Exam_Score
+  ) %>%
+    filter(Group != "" & !is.na(Group))
+
+  # Calculate group means for ordering
+  group_means <- plot_data %>%
+    group_by(Group) %>%
+    summarise(Mean = mean(Score), .groups = "drop") %>%
+    arrange(Mean)
+
+  plot_data$Group <- factor(plot_data$Group, levels = group_means$Group)
+
+  box_plots_qual[[var]] <- ggplot(plot_data, aes(x = Group, y = Score, fill = Group)) +
+    geom_boxplot(alpha = 0.7) +
+    stat_summary(fun = mean, geom = "point", shape = 23, size = 3, fill = "red") +
+    labs(
+      title = var,
+      x = "",
+      y = "Exam Score"
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold", size = 10),
+      axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
+      legend.position = "none"
+    )
+}
+
+do.call(grid.arrange, c(box_plots_qual, ncol = 3))
+```
+
+Note: Red diamonds indicate group means; boxes show median and quartiles.
+
+### Violin Plots with Summary Statistics
+
+```{r qual-violin, fig.width=14, fig.height=12, fig.cap="Figure 24: Distribution of exam scores by categorical groups (violin plots)"}
+# Create violin plots for selected key variables
+key_qual_vars <- c("Parental_Involvement", "Motivation_Level", "Teacher_Quality",
+                   "Family_Income", "Peer_Influence", "Parental_Education_Level")
+
+violin_plots <- list()
+
+for (var in key_qual_vars) {
+  plot_data <- data.frame(
+    Group = qual_data_treated[[var]],
+    Score = quant_data_capped$Exam_Score
+  ) %>%
+    filter(Group != "" & !is.na(Group))
+
+  # Order groups logically if ordinal
+  if (var %in% c("Parental_Involvement", "Motivation_Level", "Teacher_Quality",
+                 "Access_to_Resources", "Family_Income")) {
+    plot_data$Group <- factor(plot_data$Group, levels = c("Low", "Medium", "High"))
+  } else if (var == "Peer_Influence") {
+    plot_data$Group <- factor(plot_data$Group, levels = c("Negative", "Neutral", "Positive"))
+  } else if (var == "Parental_Education_Level") {
+    plot_data$Group <- factor(plot_data$Group,
+                              levels = c("High School", "College", "Postgraduate"))
+  } else if (var == "Distance_from_Home") {
+    plot_data$Group <- factor(plot_data$Group, levels = c("Near", "Moderate", "Far"))
+  }
+
+  violin_plots[[var]] <- ggplot(plot_data, aes(x = Group, y = Score, fill = Group)) +
+    geom_violin(alpha = 0.6, trim = FALSE) +
+    geom_boxplot(width = 0.2, alpha = 0.8, outlier.shape = NA) +
+    stat_summary(fun = mean, geom = "point", shape = 23, size = 3, fill = "red") +
+    labs(
+      title = var,
+      x = "",
+      y = "Exam Score"
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold", size = 11),
+      axis.text.x = element_text(angle = 45, hjust = 1),
+      legend.position = "none"
+    )
+}
+
+do.call(grid.arrange, c(violin_plots, ncol = 3))
+```
+
+## Individual Qualitative Predictor Analysis
+
+### Parental_Involvement
+
+#### Descriptive Statistics by Group
+
+```{r parental-involvement-desc}
+# Calculate descriptive statistics by group
+parental_desc <- data.frame(
+  Group = qual_data_treated$Parental_Involvement,
+  Score = quant_data_capped$Exam_Score
+) %>%
+  filter(Group != "" & !is.na(Group)) %>%
+  group_by(Group) %>%
+  summarise(
+    N = n(),
+    Mean = round(mean(Score), 2),
+    SD = round(sd(Score), 2),
+    Median = round(median(Score), 2),
+    Min = round(min(Score), 2),
+    Max = round(max(Score), 2),
+    .groups = "drop"
+  ) %>%
+  arrange(factor(Group, levels = c("Low", "Medium", "High")))
+
+parental_desc
+```
+
+#### Statistical Test Results
+
+```{r parental-involvement-test}
+# Extract test results
+parental_test <- qual_test_results[qual_test_results$Variable == "Parental_Involvement", ]
+```
+
+```{r parental-test-table, echo=FALSE}
+library(dplyr)
+library(stringr)
+
+# subset
+parental_test <- qual_test_results %>% filter(Variable == "Parental_Involvement")
+
+# table 1: selected columns
+table1_parental <- parental_test %>%
+  select(Variable, N_Groups, Test_Used, Test_Statistic, P_Value)
+
+# table 2: Significance, Effect_Size, numeric Effect_Size_Value
+if ("Effect_Size_Value" %in% names(parental_test)) {
+  table2_parental <- parental_test %>%
+    select(Significance, Effect_Size, Effect_Size_Value) %>%
+    mutate(Effect_Size_Value = as.numeric(as.character(Effect_Size_Value)))
+} else {
+  extract_num <- function(x) {
+    as.numeric(str_extract(as.character(x), "-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?"))
+  }
+  es_vals <- extract_num(parental_test$Effect_Size)
+  missing_idx <- is.na(es_vals)
+  if (any(missing_idx) && "Test_Statistic" %in% names(parental_test)) {
+    es_vals[missing_idx] <- extract_num(parental_test$Test_Statistic[missing_idx])
+  }
+  table2_parental <- tibble(Significance = parental_test$Significance,
+                            Effect_Size = parental_test$Effect_Size,
+                            Effect_Size_Value = es_vals)
+}
+
+# show the two tables
+table1_parental
+table2_parental
+```
+
+#### Post-hoc Pairwise Comparisons
+
+```{r parental-posthoc}
+# Perform post-hoc test if significant
+if (parental_test$Significance != "ns" && parental_test$N_Groups > 2) {
+  parental_data <- data.frame(
+    Group = qual_data_treated$Parental_Involvement,
+    Score = quant_data_capped$Exam_Score
+  ) %>%
+    filter(Group != "" & !is.na(Group))
+
+  # Use Dunn's test for pairwise comparisons
+  dunn_result <- dunnTest(Score ~ Group, data = parental_data, method = "bonferroni")
+  # Convert Dunn test result to a tidy table and render
+  if (!is.null(dunn_result$res)) {
+    posthoc_tbl <- as.data.frame(dunn_result$res, stringsAsFactors = FALSE)
+    posthoc_tbl <- posthoc_tbl %>%
+      mutate(
+        Z = round(Z, 4),
+        P.unadj = signif(as.numeric(P.unadj), 4),
+        P.adj = signif(as.numeric(P.adj), 4)
+      )
+    posthoc_tbl
+  } else {
+    cat("No post-hoc results available.\n")
+  }
+}
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Test: `r parental_test$Test_Used`
+ - Test Statistic: $`r parental_test$Test_Statistic`$
+ - P-value: $`r parental_test$P_Value`$ `r parental_test$Significance`
+ - Effect Size: `r parental_test$Effect_Size` (value = $`r parental_test$Effect_Size_Value`$)
+
+Practical Implications:
+
+```{r parental-interpretation, results="hide"}
+parental_means <- parental_desc %>% arrange(desc(Mean))
+highest_group <- parental_means$Group[1]
+lowest_group <- parental_means$Group[nrow(parental_means)]
+mean_diff <- parental_means$Mean[1] - parental_means$Mean[nrow(parental_means)]
+```
+
+### Motivation_Level
+
+#### Descriptive Statistics by Group
+
+```{r motivation-desc}
+motivation_desc <- data.frame(
+  Group = qual_data_treated$Motivation_Level,
+  Score = quant_data_capped$Exam_Score
+) %>%
+  filter(Group != "" & !is.na(Group)) %>%
+  group_by(Group) %>%
+  summarise(
+    N = n(),
+    Mean = round(mean(Score), 2),
+    SD = round(sd(Score), 2),
+    Median = round(median(Score), 2),
+    Min = round(min(Score), 2),
+    Max = round(max(Score), 2),
+    .groups = "drop"
+  ) %>%
+  arrange(factor(Group, levels = c("Low", "Medium", "High")))
+
+motivation_desc
+```
+
+#### Statistical Test Results
+
+```{r motivation-test}
+motivation_test <- qual_test_results[qual_test_results$Variable == "Motivation_Level", ]
+```
+
+```{r motivation-test-table, echo=FALSE}
+library(dplyr)
+library(stringr)
+
+# subset
+motivation_test <- qual_test_results %>% filter(Variable == "Motivation_Level")
+
+# table 1: selected columns
+table1_motivation <- motivation_test %>%
+  select(Variable, N_Groups, Test_Used, Test_Statistic, P_Value)
+
+# table 2: Significance, Effect_Size, numeric Effect_Size_Value
+if ("Effect_Size_Value" %in% names(motivation_test)) {
+  table2_motivation <- motivation_test %>%
+    select(Significance, Effect_Size, Effect_Size_Value) %>%
+    mutate(Effect_Size_Value = as.numeric(as.character(Effect_Size_Value)))
+} else {
+  extract_num <- function(x) {
+    as.numeric(str_extract(as.character(x), "-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?"))
+  }
+  es_vals <- extract_num(motivation_test$Effect_Size)
+  missing_idx <- is.na(es_vals)
+  if (any(missing_idx) && "Test_Statistic" %in% names(motivation_test)) {
+    es_vals[missing_idx] <- extract_num(motivation_test$Test_Statistic[missing_idx])
+  }
+  table2_motivation <- tibble(Significance = motivation_test$Significance,
+                             Effect_Size = motivation_test$Effect_Size,
+                             Effect_Size_Value = es_vals)
+}
+
+# show the two tables
+table1_motivation
+table2_motivation
+```
+
+#### Post-hoc Pairwise Comparisons
+
+```{r motivation-posthoc}
+if (motivation_test$Significance != "ns" && motivation_test$N_Groups > 2) {
+  motivation_data <- data.frame(
+    Group = qual_data_treated$Motivation_Level,
+    Score = quant_data_capped$Exam_Score
+  ) %>%
+    filter(Group != "" & !is.na(Group))
+
+  dunn_result <- dunnTest(Score ~ Group, data = motivation_data, method = "bonferroni")
+  # Convert Dunn test result to a tidy table and render
+  if (!is.null(dunn_result$res)) {
+    posthoc_tbl <- as.data.frame(dunn_result$res, stringsAsFactors = FALSE)
+    posthoc_tbl <- posthoc_tbl %>%
+      mutate(
+        Z = round(Z, 4),
+        P.unadj = signif(as.numeric(P.unadj), 4),
+        P.adj = signif(as.numeric(P.adj), 4)
+      )
+    posthoc_tbl
+  } else {
+    cat("No post-hoc results available.\n")
+  }
+}
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+- Test: `r motivation_test$Test_Used`
+ - Test Statistic: $`r motivation_test$Test_Statistic`$
+ - P-value: $`r motivation_test$P_Value`$ `r motivation_test$Significance`
+ - Effect Size: `r motivation_test$Effect_Size` (value = $`r motivation_test$Effect_Size_Value`$)
+
+Practical Implications:
+
+```{r motivation-interpretation, results="hide"}
+motivation_means <- motivation_desc %>% arrange(desc(Mean))
+highest_mot <- motivation_means$Group[1]
+lowest_mot <- motivation_means$Group[nrow(motivation_means)]
+mot_diff <- motivation_means$Mean[1] - motivation_means$Mean[nrow(motivation_means)]
+```
+
+### Teacher_Quality
+
+#### Descriptive Statistics by Group
+
+```{r teacher-desc}
+teacher_desc <- data.frame(
+  Group = qual_data_treated$Teacher_Quality,
+  Score = quant_data_capped$Exam_Score
+) %>%
+  filter(Group != "" & !is.na(Group)) %>%
+  group_by(Group) %>%
+  summarise(
+    N = n(),
+    Mean = round(mean(Score), 2),
+    SD = round(sd(Score), 2),
+    Median = round(median(Score), 2),
+    Min = round(min(Score), 2),
+    Max = round(max(Score), 2),
+    .groups = "drop"
+  ) %>%
+  arrange(factor(Group, levels = c("Low", "Medium", "High")))
+
+teacher_desc
+```
+
+#### Statistical Test Results
+
+```{r teacher-test}
+teacher_test <- qual_test_results[qual_test_results$Variable == "Teacher_Quality", ]
+```
+
+```{r teacher-test-table, echo=FALSE}
+library(dplyr)
+library(stringr)
+
+# subset
+teacher_test <- qual_test_results %>% filter(Variable == "Teacher_Quality")
+
+# table 1: selected columns
+table1_teacher <- teacher_test %>%
+  select(Variable, N_Groups, Test_Used, Test_Statistic, P_Value)
+
+# table 2: Significance, Effect_Size, numeric Effect_Size_Value
+if ("Effect_Size_Value" %in% names(teacher_test)) {
+  table2_teacher <- teacher_test %>%
+    select(Significance, Effect_Size, Effect_Size_Value) %>%
+    mutate(Effect_Size_Value = as.numeric(as.character(Effect_Size_Value)))
+} else {
+  extract_num <- function(x) {
+    as.numeric(str_extract(as.character(x), "-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?"))
+  }
+  es_vals <- extract_num(teacher_test$Effect_Size)
+  missing_idx <- is.na(es_vals)
+  if (any(missing_idx) && "Test_Statistic" %in% names(teacher_test)) {
+    es_vals[missing_idx] <- extract_num(teacher_test$Test_Statistic[missing_idx])
+  }
+  table2_teacher <- tibble(Significance = teacher_test$Significance,
+                           Effect_Size = teacher_test$Effect_Size,
+                           Effect_Size_Value = es_vals)
+}
+
+# show the two tables
+table1_teacher
+table2_teacher
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Test: `r teacher_test$Test_Used`
+ - Test Statistic: $`r teacher_test$Test_Statistic`$
+ - P-value: $`r teacher_test$P_Value`$ `r teacher_test$Significance`
+ - Effect Size: `r teacher_test$Effect_Size` (value = $`r teacher_test$Effect_Size_Value`$)
+
+Practical Implications:
+
+```{r teacher-interpretation, results="hide"}
+teacher_means <- teacher_desc %>% arrange(desc(Mean))
+```
+
+### Internet_Access
+
+#### Descriptive Statistics by Group
+
+```{r internet-desc}
+internet_desc <- data.frame(
+  Group = qual_data_treated$Internet_Access,
+  Score = quant_data_capped$Exam_Score
+) %>%
+  filter(Group != "" & !is.na(Group)) %>%
+  group_by(Group) %>%
+  summarise(
+    N = n(),
+    Mean = round(mean(Score), 2),
+    SD = round(sd(Score), 2),
+    Median = round(median(Score), 2),
+    Min = round(min(Score), 2),
+    Max = round(max(Score), 2),
+    .groups = "drop"
+  )
+
+internet_desc
+```
+
+#### Statistical Test Results
+
+```{r internet-test}
+internet_test <- qual_test_results[qual_test_results$Variable == "Internet_Access", ]
+```
+
+```{r internet-test-table, echo=FALSE}
+library(dplyr)
+library(stringr)
+# subset
+internet_test <- qual_test_results %>% filter(Variable == "Internet_Access")
+
+# table 1: specified columns
+table1_internet <- internet_test %>%
+  select(Variable, N_Groups, Test_Used, Test_Statistic, P_Value, Significance, Effect_Size)
+
+# table 2: numeric Effect_Size_Value (use existing column if present, else try to extract a number)
+if ("Effect_Size_Value" %in% names(internet_test)) {
+  table2_internet <- internet_test %>% transmute(Effect_Size_Value = as.numeric(as.character(Effect_Size_Value)))
+} else {
+  extract_num <- function(x) {
+    as.numeric(str_extract(as.character(x), "-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?"))
+  }
+  # try extracting from Effect_Size first, then from Test_Statistic as fallback
+  es_vals <- extract_num(internet_test$Effect_Size)
+  missing_idx <- is.na(es_vals)
+  if (any(missing_idx) && "Test_Statistic" %in% names(internet_test)) {
+    es_vals[missing_idx] <- extract_num(internet_test$Test_Statistic[missing_idx])
+  }
+  table2_internet <- tibble(Effect_Size_Value = es_vals)
+}
+
+# show the two tables
+table1_internet
+table2_internet
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Test: `r internet_test$Test_Used`
+ - Test Statistic: $`r internet_test$Test_Statistic`$
+ - P-value: $`r internet_test$P_Value`$ `r internet_test$Significance`
+ - Effect Size: `r internet_test$Effect_Size` (value = $`r internet_test$Effect_Size_Value`$)
+
+Practical Implications:
+
+```{r internet-interpretation, results="hide"}
+if(nrow(internet_desc) == 2) {
+  yes_mean <- internet_desc$Mean[internet_desc$Group == "Yes"]
+  no_mean <- internet_desc$Mean[internet_desc$Group == "No"]
+  internet_diff <- abs(yes_mean - no_mean)
+}
+```
+
+### Gender
+
+#### Descriptive Statistics by Group
+
+```{r gender-desc}
+gender_desc <- data.frame(
+  Group = qual_data_treated$Gender,
+  Score = quant_data_capped$Exam_Score
+) %>%
+  filter(Group != "" & !is.na(Group)) %>%
+  group_by(Group) %>%
+  summarise(
+    N = n(),
+    Mean = round(mean(Score), 2),
+    SD = round(sd(Score), 2),
+    Median = round(median(Score), 2),
+    Min = round(min(Score), 2),
+    Max = round(max(Score), 2),
+    .groups = "drop"
+  )
+```
+
+```{r gender-desc-table}
+gender_desc
+```
+
+#### Statistical Test Results
+
+```{r gender-test}
+gender_test <- qual_test_results[qual_test_results$Variable == "Gender", ]
+```
+
+```{r gender-test-table, echo=FALSE}
+library(dplyr)
+library(stringr)
+# subset
+gender_test <- qual_test_results %>% filter(Variable == "Gender")
+
+# table 1: specified columns
+table1 <- gender_test %>%
+  select(Variable, N_Groups, Test_Used, Test_Statistic, P_Value, Significance, Effect_Size)
+
+# table 2: numeric Effect_Size_Value (use existing column if present, else try to extract a number)
+if ("Effect_Size_Value" %in% names(gender_test)) {
+  table2 <- gender_test %>% transmute(Effect_Size_Value = as.numeric(Effect_Size_Value))
+} else {
+  extract_num <- function(x) {
+    as.numeric(str_extract(as.character(x), "-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?"))
+  }
+  # try extracting from Effect_Size first, then from Test_Statistic as fallback
+  es_vals <- extract_num(gender_test$Effect_Size)
+  missing_idx <- is.na(es_vals)
+  if (any(missing_idx)) {
+    es_vals[missing_idx] <- extract_num(gender_test$Test_Statistic[missing_idx])
+  }
+  table2 <- tibble(Effect_Size_Value = es_vals)
+}
+
+# show the two tables
+table1
+table2
+```
+
+#### Interpretation
+
+Statistical Findings:
+
+ - Test: `r gender_test$Test_Used`
+ - Test Statistic: $`r gender_test$Test_Statistic`$
+ - P-value: $`r gender_test$P_Value`$ `r gender_test$Significance`
+ - Effect Size: `r gender_test$Effect_Size` (value = $`r gender_test$Effect_Size_Value`$)
+
+Practical Implications:
+
+```{r gender-interpretation, results="hide"}
+if(nrow(gender_desc) == 2) {
+  male_mean <- gender_desc$Mean[gender_desc$Group == "Male"]
+  female_mean <- gender_desc$Mean[gender_desc$Group == "Female"]
+  gender_diff <- abs(male_mean - female_mean)
+  higher_gender <- ifelse(male_mean > female_mean, "Male", "Female")
+  lower_gender <- ifelse(male_mean > female_mean, "Female", "Male")
+}
+```
+
+## Summary of Qualitative Predictors Analysis
+
+### Comprehensive Results Table
+
+```{r qual-summary-table}
+library(kableExtra)
+
+# Ensure qual_summary_final exists
+if (!exists("qual_summary_final")) {
+  qual_summary_final <- qual_test_results %>%
+    arrange(desc(abs(as.numeric(Effect_Size_Value)))) %>%
+    mutate(Rank = row_number()) %>%
+    select(Rank, Variable, N_Groups, Test_Used, Test_Statistic,
+           P_Value, Significance, Effect_Size, Effect_Size_Value)
+}
+
+n_total <- nrow(qual_summary_final)
+idx_first10 <- 1:min(10, n_total)
+idx_last3 <- if (n_total >= 11) 11:min(13, n_total) else integer(0)
+```
+
+```{r qual-summary-table-1, echo=FALSE}
+# Display first 10 variables
+
+# Table 1: First 10 variables - Basic Information
+table1_basic <- qual_summary_final[idx_first10, c("Rank", "Variable", "N_Groups", "Test_Used")]
+table1_basic
+
+# Table 2: First 10 variables - Statistical Results
+table1_stats <- qual_summary_final[idx_first10, c("Test_Statistic", "P_Value", "Significance", "Effect_Size", "Effect_Size_Value")]
+table1_stats
+
+table2_basic <- qual_summary_final[idx_last3, c("Rank", "Variable", "N_Groups", "Test_Used")]
+table2_basic
+  
+table2_stats <- qual_summary_final[idx_last3, c("Test_Statistic", "P_Value", "Significance", "Effect_Size", "Effect_Size_Value")]
+table2_stats
+```
+
+### Ranking by Effect Size
+
+```{r qual-ranking-viz, fig.width=12, fig.height=8, fig.cap="Figure 25: Qualitative predictors ranked by effect size"}
+# Create ranking visualization
+qual_test_results$Effect_Size_Numeric <- as.numeric(qual_test_results$Effect_Size_Value)
+
+ggplot(qual_test_results, aes(x = reorder(Variable, abs(Effect_Size_Numeric)),
+                               y = Effect_Size_Numeric,
+                               fill = Effect_Size)) +
+  geom_col(alpha = 0.8) +
+  geom_text(aes(label = paste0(Significance, " (", Effect_Size, ")")),
+            hjust = ifelse(qual_test_results$Effect_Size_Numeric > 0, -0.1, 1.1),
+            size = 3) +
+  coord_flip() +
+  scale_fill_manual(values = c("Negligible" = "#95a5a6",
+                                "Small" = "#3498db",
+                                "Medium" = "#f39c12",
+                                "Large" = "#e74c3c")) +
+  labs(
+    title = "Qualitative Predictors Ranked by Effect Size",
+    subtitle = "Effect sizes with significance levels",
+    x = "Predictor Variable",
+    y = "Effect Size",
+    fill = "Effect Size Category"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+    plot.subtitle = element_text(hjust = 0.5, size = 11),
+    legend.position = "bottom"
+  )
+```
+
+Interpretation: 
+
+- The ranking highlights which categorical predictors have the largest practical impact on Exam_Score. 
+- Variables appearing highest (large/medium effect sizes and significant p-values) are the most influential and should be prioritized for interventions.
+
+### Key Findings
+
+```{r qual-findings, results="hide"}
+n_significant <- sum(qual_test_results$Significance != "ns")
+n_large_effect <- sum(qual_test_results$Effect_Size == "Large")
+n_medium_effect <- sum(qual_test_results$Effect_Size == "Medium")
+significant_vars <- qual_test_results$Variable[qual_test_results$Significance != "ns"]
+```
+
+Summary Statistics:
+
+- Total qualitative predictors analyzed: $13$
+- Statistically significant predictors ($p < 0.05$): $`r n_significant`$
+- Large effect sizes: $`r n_large_effect`$
+- Medium effect sizes: $`r n_medium_effect`$
+
+Most Important Predictors:
+
+The qualitative variables with the strongest effects on exam performance are those with large or medium effect sizes and statistical significance. These represent the most actionable targets for educational interventions.
+
+Least Important Predictors:
+
+Variables with negligible or small effect sizes, or those that are not statistically significant, have limited practical importance for predicting exam performance in this sample.
+
+# Comprehensive Summary and Synthesis
+
+## Overall Interpretation
+
+### Integration of Quantitative and Qualitative Findings
+
+This comprehensive analysis examined the relationships between 19 predictor variables (6 quantitative and 13 qualitative) and student exam performance. The analysis employed rigorous statistical methods, including normality testing, appropriate parametric and non-parametric tests, and effect size calculations to identify the most important factors influencing academic achievement.
+
+### Combined Predictor Ranking
+
+```{r combined-ranking}
+# Combine quantitative and qualitative results
+quant_ranking <- correlation_results %>%
+  mutate(
+    Predictor_Type = "Quantitative",
+    Effect_Size_Numeric = abs(as.numeric(Correlation_Coefficient)),
+    Test_Type = Correlation_Type
+  ) %>%
+  select(Variable, Predictor_Type, Test_Type, Effect_Size_Numeric,
+         Effect_Size, Significance, P_Value)
+
+qual_ranking <- qual_test_results %>%
+  mutate(
+    Predictor_Type = "Qualitative",
+    Effect_Size_Numeric = abs(as.numeric(Effect_Size_Value)),
+    Test_Type = Test_Used
+  ) %>%
+  select(Variable, Predictor_Type, Test_Type, Effect_Size_Numeric,
+         Effect_Size, Significance, P_Value)
+
+combined_ranking <- rbind(quant_ranking, qual_ranking) %>%
+  arrange(desc(Effect_Size_Numeric)) %>%
+  mutate(Overall_Rank = row_number())
+```
+
+```{r combined-tables, echo=FALSE, results='asis'}
+# Table 1: Variables 1-10 - Basic Information
+table1_basic <- combined_ranking[1:10, c("Variable", "Predictor_Type", "Test_Type")]
+table1_basic
+
+# Table 2: Variables 1-10 - Statistical Results
+table1_stats <- combined_ranking[1:10, c("Effect_Size_Numeric", "Effect_Size", "Significance", "P_Value", "Overall_Rank")]
+table1_stats
+
+# Table 3: Variables 11-19 - Basic Information
+table2_basic <- combined_ranking[11:19, c("Variable", "Predictor_Type", "Test_Type")]
+table2_basic
+
+# Table 4: Variables 11-19 - Statistical Results
+table2_stats <- combined_ranking[11:19, c("Effect_Size_Numeric", "Effect_Size", "Significance", "P_Value", "Overall_Rank")]
+table2_stats
+```
+
+### Visualization of All Predictors
+
+```{r combined-viz, fig.width=14, fig.height=10, fig.cap="Figure 26: All predictors ranked by effect size"}
+ggplot(combined_ranking, aes(x = reorder(Variable, Effect_Size_Numeric),
+                              y = Effect_Size_Numeric,
+                              fill = Predictor_Type)) +
+  geom_col(alpha = 0.8) +
+  geom_hline(yintercept = c(0.1, 0.3, 0.5), linetype = "dashed",
+             color = "gray50", alpha = 0.5) +
+  geom_text(aes(label = paste0(Significance, "\n", Effect_Size)),
+            hjust = -0.1, size = 2.5) +
+  coord_flip() +
+  scale_fill_manual(values = c("Quantitative" = "#3498db",
+                                "Qualitative" = "#e74c3c")) +
+  labs(
+    title = "Comprehensive Ranking of All Predictors",
+    subtitle = "Effect sizes for quantitative and qualitative variables",
+    x = "Predictor Variable",
+    y = "Effect Size (Absolute Value)",
+    fill = "Predictor Type"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+    plot.subtitle = element_text(hjust = 0.5, size = 12),
+    legend.position = "bottom",
+    axis.text.y = element_text(size = 9)
+  ) +
+  annotate("text", x = 1, y = 0.1, label = "Small", vjust = -0.5, size = 3, color = "gray50") +
+  annotate("text", x = 1, y = 0.3, label = "Medium", vjust = -0.5, size = 3, color = "gray50") +
+  annotate("text", x = 1, y = 0.5, label = "Large", vjust = -0.5, size = 3, color = "gray50")
+```
+
+Interpretation: 
+
+- This combined visualization shows the strongest predictors across both variable types. 
+- Predictors ranked near the top (highest absolute effect sizes) have the largest practical associations with Exam_Score and represent the most promising targets for policy or pedagogical interventions; lower-ranked predictors have smaller practical impact.
+
+
+## Top Predictors by Importance
+
+### Tier 1: Strongest Predictors (Large Effect Size)
+
+```{r tier1-predictors}
+tier1 <- combined_ranking %>%
+  filter(Effect_Size == "Large") %>%
+  select(Overall_Rank, Variable, Predictor_Type, Effect_Size_Numeric, Significance)
+```
+
+```{r tier1-table, results='asis', echo=FALSE}
+rownames(tier1) <- NULL
+tier1
+```
+
+Interpretation:
+
+- These variables demonstrate the strongest relationships with exam performance and should be the primary focus of educational interventions. 
+- Changes in these factors are likely to produce substantial improvements in student outcomes.
+
+### Tier 2: Moderate Predictors (Medium Effect Size)
+
+```{r tier2-predictors}
+tier2 <- combined_ranking %>%
+  filter(Effect_Size == "Medium") %>%
+  select(Overall_Rank, Variable, Predictor_Type, Effect_Size_Numeric, Significance)
+```
+
+```{r tier2-table, results='asis', echo=FALSE}
+rownames(tier2) <- NULL
+tier2
+```
+
+Interpretation:
+
+- These variables show moderate associations with exam performance. 
+- While not as impactful as Tier 1 predictors, they still represent meaningful targets for intervention and should be considered in comprehensive improvement strategies.
+
+### Tier 3: Weak Predictors (Small Effect Size)
+
+```{r tier3-predictors}
+tier3 <- combined_ranking %>%
+  filter(Effect_Size == "Small") %>%
+  select(Overall_Rank, Variable, Predictor_Type, Effect_Size_Numeric, Significance)
+```
+
+```{r tier3-table, results='asis', echo=FALSE}
+rownames(tier3) <- NULL
+tier3
+```
+
+Interpretation:
+
+- These variables show weak but statistically significant associations with exam performance. 
+- Their practical importance is limited, but they may contribute to student success when combined with other factors.
+
+### Tier 4: Negligible Predictors
+
+```{r tier4-predictors}
+tier4 <- combined_ranking %>%
+  filter(Effect_Size == "Negligible" | Significance == "ns") %>%
+  select(Overall_Rank, Variable, Predictor_Type, Effect_Size_Numeric, Significance)
+```
+
+```{r tier4-table, results='asis', echo=FALSE}
+rownames(tier4) <- NULL
+tier4
+```
+
+Interpretation:
+
+- These variables show negligible or non-significant relationships with exam performance. 
+- They are not recommended as primary targets for intervention based on this analysis.
+
+## Patterns and Interactions Across Predictors
+
+### Correlation Among Predictors
+
+```{r predictor-correlations, fig.width=12, fig.height=10, fig.cap="Figure 27: Correlation matrix of all quantitative predictors"}
+# Examine correlations among quantitative predictors
+quant_cor_matrix <- cor(quant_data_capped[, quant_vars], method = "spearman")
+
+corrplot(quant_cor_matrix,
+         method = "color",
+         type = "upper",
+         order = "hclust",
+         addCoef.col = "black",
+         tl.col = "black",
+         tl.srt = 45,
+         number.cex = 0.7,
+         col = colorRampPalette(c("#E74C3C", "white", "#3498db"))(200),
+         title = "Intercorrelations Among Quantitative Predictors",
+         mar = c(0, 0, 2, 0))
+```
+
+Interpretation:
+
+- Multicollinearity: Examine which predictors are highly correlated with each other (|r| > 0.7)
+- Independent Effects: Predictors with low intercorrelations provide unique information
+- Redundancy: Highly correlated predictors may measure similar underlying constructs
+
+### Patterns Across Variable Types
+
+```{r pattern-analysis, results="hide"}
+# Analyze patterns
+quant_significant <- sum(correlation_results$Significance != "ns")
+qual_significant <- sum(qual_test_results$Significance != "ns")
+total_predictors <- nrow(combined_ranking)
+total_significant <- sum(combined_ranking$Significance != "ns")
+```
+
+Distribution of Effects:
+
+- Quantitative predictors: $`r quant_significant`$ out of $6$ are statistically significant
+- Qualitative predictors: $`r qual_significant`$ out of $13$ are statistically significant
+- Overall: $`r total_significant`$ out of $`r total_predictors`$ predictors show significant effects
+
+Implications:
+
+The analysis reveals that both quantitative behaviors (study hours, attendance) and qualitative contextual factors (parental involvement, teacher quality, motivation) contribute to student success. This suggests that effective interventions must address multiple dimensions of the student experience.
+
+---
+
+# Conclusion
+
+This study presents a transparent, reproducible analysis of factors associated with `Exam_Score` in a large student sample $(n = 6,607)$. 
+
+After careful domain validation, KNN imputation $(k = 5)$, domain-aware Winsorization, and final Z-score standardization, the strongest associations were observed for Attendance (largest effect) and Hours_Studied (second largest). 
+
+Several contextual factors (internet access, parental involvement, learning-disability support, teacher quality) showed smaller but significant associations.
+
+---
